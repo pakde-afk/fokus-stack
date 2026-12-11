@@ -1,0 +1,243 @@
+package id.rafli.fokusstack;
+
+import org.opencv.core.Core;
+import org.opencv.core.CvType;
+import org.opencv.core.Mat;
+import org.opencv.core.Scalar;
+import org.opencv.core.Size;
+import org.opencv.core.TermCriteria;
+import org.opencv.imgcodecs.Imgcodecs;
+import org.opencv.imgproc.Imgproc;
+import org.opencv.video.Video;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Menggabungkan beberapa foto dengan titik fokus berbeda menjadi satu foto tajam.
+ * Tahap 1: selaraskan tiap foto (ECC affine, berantai ke foto sebelumnya) dan ukur ketajaman (Laplacian).
+ * Tahap 2: ambil bagian paling tajam dari tiap foto dengan tepi yang dihaluskan.
+ */
+public class FocusStacker {
+
+    public interface Listener {
+        void progress(String msg, int pct);
+        void heatmap(Mat bgr);
+    }
+
+    public volatile boolean cancelled = false;
+    private Mat finalHeat;
+
+    public Mat getHeatmap() { return finalHeat; }
+
+    private static Mat load(String path, int rotation) {
+        Mat m = Imgcodecs.imread(path, Imgcodecs.IMREAD_COLOR);
+        if (m.empty()) throw new RuntimeException("Foto tidak terbaca: " + path);
+        int code = -1;
+        if (rotation == 90) code = Core.ROTATE_90_CLOCKWISE;
+        else if (rotation == 180) code = Core.ROTATE_180;
+        else if (rotation == 270) code = Core.ROTATE_90_COUNTERCLOCKWISE;
+        if (code >= 0) {
+            Mat r = new Mat();
+            Core.rotate(m, r, code);
+            m.release();
+            return r;
+        }
+        return m;
+    }
+
+    private static Mat warp(Mat src, Mat m3, Size size) {
+        Mat out = new Mat();
+        Mat m2 = m3.rowRange(0, 2);
+        Imgproc.warpAffine(src, out, m2, size, Imgproc.INTER_LINEAR | Imgproc.WARP_INVERSE_MAP,
+                Core.BORDER_REPLICATE, new Scalar(0));
+        return out;
+    }
+
+    private static Mat measure(Mat gray, double sigma) {
+        Mat g = new Mat();
+        Imgproc.GaussianBlur(gray, g, new Size(3, 3), 0);
+        Mat lap = new Mat();
+        Imgproc.Laplacian(g, lap, CvType.CV_32F, 3, 1, 0);
+        g.release();
+        Core.absdiff(lap, new Scalar(0), lap);
+        Imgproc.GaussianBlur(lap, lap, new Size(0, 0), sigma);
+        return lap;
+    }
+
+    public static Mat heat(Mat idx, int n) {
+        double s = Math.min(1.0, 1200.0 / Math.max(idx.cols(), idx.rows()));
+        Mat small = new Mat();
+        Imgproc.resize(idx, small, new Size(), s, s, Imgproc.INTER_NEAREST);
+        Mat scaled = new Mat();
+        double k = n > 1 ? 255.0 / (n - 1) : 0;
+        small.convertTo(scaled, CvType.CV_8U, -k, 255); // dekat = kuning, jauh = ungu
+        small.release();
+        Mat col = new Mat();
+        Imgproc.applyColorMap(scaled, col, Imgproc.COLORMAP_PLASMA);
+        scaled.release();
+        return col;
+    }
+
+    private void checkCancel() {
+        if (cancelled) throw new RuntimeException("dibatalkan");
+    }
+
+    public Mat run(List<String> files, int rotation, Listener l) {
+        final int n = files.size();
+        Mat[] warps = new Mat[n];
+        Mat prevSmall = null;
+        Mat best = null;
+        Mat indexMap = null;
+        Size size = null;
+        double scale = 1;
+        double sigma = 4;
+
+        // ---------- Tahap 1: selaraskan & ukur ketajaman ----------
+        for (int i = 0; i < n; i++) {
+            checkCancel();
+            l.progress("Menyelaraskan & mengukur ketajaman " + (i + 1) + "/" + n, (int) (i * 55.0 / n));
+            Mat img = load(files.get(i), rotation);
+            if (size == null) {
+                size = img.size();
+                scale = Math.min(1.0, 1000.0 / Math.max(img.cols(), img.rows()));
+                sigma = Math.max(2.0, Math.max(img.cols(), img.rows()) / 600.0);
+            } else if (img.cols() != (int) size.width || img.rows() != (int) size.height) {
+                Mat r = new Mat();
+                Imgproc.resize(img, r, size);
+                img.release();
+                img = r;
+            }
+            Mat gray = new Mat();
+            Imgproc.cvtColor(img, gray, Imgproc.COLOR_BGR2GRAY);
+            img.release();
+            Mat small = new Mat();
+            Imgproc.resize(gray, small, new Size(), scale, scale, Imgproc.INTER_AREA);
+
+            if (i == 0) {
+                warps[0] = Mat.eye(3, 3, CvType.CV_64F);
+            } else {
+                Mat w = Mat.eye(2, 3, CvType.CV_32F);
+                boolean ok;
+                try {
+                    Video.findTransformECC(prevSmall, small, w, Video.MOTION_AFFINE,
+                            new TermCriteria(TermCriteria.COUNT + TermCriteria.EPS, 60, 1e-5), new Mat(), 5);
+                    double a = w.get(0, 0)[0], b = w.get(0, 1)[0], c = w.get(1, 0)[0], d = w.get(1, 1)[0];
+                    double tx = w.get(0, 2)[0], ty = w.get(1, 2)[0];
+                    ok = Math.abs(a - 1) < 0.08 && Math.abs(d - 1) < 0.08 && Math.abs(b) < 0.05 && Math.abs(c) < 0.05
+                            && Math.abs(tx) < small.cols() * 0.1 && Math.abs(ty) < small.rows() * 0.1;
+                } catch (Throwable t) {
+                    ok = false;
+                }
+                Mat w3 = Mat.eye(3, 3, CvType.CV_64F);
+                if (ok) {
+                    for (int r = 0; r < 2; r++) {
+                        for (int c = 0; c < 3; c++) {
+                            double v = w.get(r, c)[0];
+                            if (c == 2) v /= scale;
+                            w3.put(r, c, v);
+                        }
+                    }
+                }
+                w.release();
+                Mat comp = new Mat();
+                Core.gemm(w3, warps[i - 1], 1, new Mat(), 0, comp);
+                w3.release();
+                warps[i] = comp;
+            }
+            if (prevSmall != null) prevSmall.release();
+            prevSmall = small;
+
+            Mat ag = warp(gray, warps[i], size);
+            gray.release();
+            Mat m = measure(ag, sigma);
+            ag.release();
+            if (best == null) {
+                best = m;
+                indexMap = Mat.zeros(size, CvType.CV_8U);
+            } else {
+                Mat mask = new Mat();
+                Core.compare(m, best, mask, Core.CMP_GT);
+                m.copyTo(best, mask);
+                indexMap.setTo(new Scalar(i), mask);
+                mask.release();
+                m.release();
+            }
+            if (i % 2 == 1 || i == n - 1) {
+                Mat h = heat(indexMap, n);
+                l.heatmap(h);
+                h.release();
+            }
+        }
+        if (prevSmall != null) prevSmall.release();
+        if (best != null) best.release();
+
+        // Haluskan peta pilihan agar tidak ada bintik-bintik.
+        Mat idx = new Mat();
+        {
+            Mat sm = new Mat();
+            Imgproc.resize(indexMap, sm, new Size(Math.max(1, size.width / 2), Math.max(1, size.height / 2)),
+                    0, 0, Imgproc.INTER_NEAREST);
+            Imgproc.medianBlur(sm, sm, 5);
+            Imgproc.resize(sm, idx, size, 0, 0, Imgproc.INTER_NEAREST);
+            sm.release();
+            indexMap.release();
+        }
+        finalHeat = heat(idx, n);
+        l.heatmap(finalHeat);
+
+        // ---------- Tahap 2: gabungkan ----------
+        double blendSigma = Math.max(1.5, Math.max(size.width, size.height) / 1500.0);
+        List<Mat> acc = new ArrayList<>();
+        for (int c = 0; c < 3; c++) acc.add(Mat.zeros(size, CvType.CV_32F));
+        Mat wsum = Mat.zeros(size, CvType.CV_32F);
+        for (int i = 0; i < n; i++) {
+            checkCancel();
+            l.progress("Menggabungkan " + (i + 1) + "/" + n, 55 + (int) (i * 43.0 / n));
+            Mat mask = new Mat();
+            Core.compare(idx, new Scalar(i), mask, Core.CMP_EQ);
+            if (Core.countNonZero(mask) == 0) { mask.release(); continue; }
+            Mat wf = new Mat();
+            mask.convertTo(wf, CvType.CV_32F, 1.0 / 255.0);
+            mask.release();
+            Imgproc.GaussianBlur(wf, wf, new Size(0, 0), blendSigma);
+
+            Mat img = load(files.get(i), rotation);
+            if (img.cols() != (int) size.width || img.rows() != (int) size.height) {
+                Mat r = new Mat();
+                Imgproc.resize(img, r, size);
+                img.release();
+                img = r;
+            }
+            Mat al = warp(img, warps[i], size);
+            img.release();
+            List<Mat> ch = new ArrayList<>();
+            Core.split(al, ch);
+            al.release();
+            Mat tmp = new Mat();
+            for (int c = 0; c < 3; c++) {
+                ch.get(c).convertTo(tmp, CvType.CV_32F);
+                Core.multiply(tmp, wf, tmp);
+                Core.add(acc.get(c), tmp, acc.get(c));
+                ch.get(c).release();
+            }
+            tmp.release();
+            Core.add(wsum, wf, wsum);
+            wf.release();
+        }
+        idx.release();
+        for (Mat w : warps) if (w != null) w.release();
+
+        l.progress("Menyelesaikan…", 99);
+        Core.max(wsum, new Scalar(1e-6), wsum);
+        for (int c = 0; c < 3; c++) Core.divide(acc.get(c), wsum, acc.get(c));
+        wsum.release();
+        Mat f32 = new Mat();
+        Core.merge(acc, f32);
+        for (Mat a : acc) a.release();
+        Mat out = new Mat();
+        f32.convertTo(out, CvType.CV_8UC3);
+        f32.release();
+        return out;
+    }
+}

@@ -1,0 +1,280 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/tvStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:fontFamily="monospace"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:text="MANUAL"
+        android:textColor="#FFC94D"
+        android:textSize="12sp" />
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <id.rafli.fokusstack.AutoFitTextureView
+            android:id="@+id/texture"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content" />
+
+        <ImageView
+            android:id="@+id/peakView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0.8"
+            android:scaleType="fitXY" />
+    </FrameLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:background="#111318">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="10dp">
+
+            <LinearLayout
+                android:id="@+id/zoomRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:orientation="horizontal" />
+
+            <TextView
+                android:id="@+id/tvFocus"
+                style="@style/Ctl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Fokus" />
+
+            <SeekBar
+                android:id="@+id/sbFocus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="1000"
+                android:paddingVertical="10dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnNear"
+                    style="@style/Btn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Set titik DEKAT" />
+
+                <Button
+                    android:id="@+id/btnFar"
+                    style="@style/Btn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Set titik JAUH" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvRange"
+                style="@style/Ctl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Dekat: -   |   Jauh: -"
+                android:textColor="#BBBBBB" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    style="@style/Ctl"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Jumlah foto" />
+
+                <Button
+                    android:id="@+id/btnMinus"
+                    style="@style/Btn"
+                    android:layout_width="56dp"
+                    android:layout_height="wrap_content"
+                    android:text="−" />
+
+                <TextView
+                    android:id="@+id/tvCount"
+                    style="@style/Ctl"
+                    android:layout_width="48dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:text="15"
+                    android:textSize="18sp" />
+
+                <Button
+                    android:id="@+id/btnPlus"
+                    style="@style/Btn"
+                    android:layout_width="56dp"
+                    android:layout_height="wrap_content"
+                    android:text="+" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnExpMode"
+                    style="@style/Btn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Eksposur: Auto" />
+
+                <Button
+                    android:id="@+id/btnTorch"
+                    style="@style/Btn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Senter: Mati" />
+
+                <Button
+                    android:id="@+id/btnCam"
+                    style="@style/Btn"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Kamera" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/autoGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvEv"
+                    style="@style/Ctl"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="EV 0" />
+
+                <SeekBar
+                    android:id="@+id/sbEv"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:paddingVertical="8dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/manualGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvIso"
+                    style="@style/Ctl"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="ISO" />
+
+                <SeekBar
+                    android:id="@+id/sbIso"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:max="1000"
+                    android:paddingVertical="8dp" />
+
+                <TextView
+                    android:id="@+id/tvShutter"
+                    style="@style/Ctl"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Shutter" />
+
+                <SeekBar
+                    android:id="@+id/sbShutter"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:max="1000"
+                    android:paddingVertical="8dp" />
+            </LinearLayout>
+
+            <TextView
+                style="@style/Ctl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Cara pakai: pasang HP di tripod. Geser Fokus sampai bagian objek yang paling dekat tampak hijau, tekan Set titik DEKAT. Geser lagi sampai bagian paling jauh hijau, tekan Set titik JAUH. Lalu tekan STACK dan jangan sentuh HP sampai selesai."
+                android:textColor="#8A8F99"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#000000"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="6dp">
+
+        <Button
+            android:id="@+id/btnPeak"
+            style="@style/Btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Peaking: ON" />
+
+        <Button
+            android:id="@+id/btnPhoto"
+            style="@style/Btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="FOTO" />
+
+        <Button
+            android:id="@+id/btnStack"
+            style="@style/Btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1.3"
+            android:backgroundTint="#7B2FF7"
+            android:text="STACK"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnInfo"
+            style="@style/Btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="0.8"
+            android:text="Info" />
+    </LinearLayout>
+</LinearLayout>
