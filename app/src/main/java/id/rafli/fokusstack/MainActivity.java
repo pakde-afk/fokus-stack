@@ -1056,21 +1056,18 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (pk || zb) {
                 Mat rgba = new Mat(h, w, CvType.CV_8UC4, new Scalar(0, 0, 0, 0));
                 if (pk) {
-                    Mat gx = new Mat(), gy = new Mat(), mag = new Mat();
-                    Imgproc.Sobel(y, gx, CvType.CV_16S, 1, 0);
-                    Imgproc.Sobel(y, gy, CvType.CV_16S, 0, 1);
-                    Core.convertScaleAbs(gx, gx);
-                    Core.convertScaleAbs(gy, gy);
-                    Core.addWeighted(gx, 0.5, gy, 0.5, 0, mag);
-                    Core.MinMaxLocResult mm = Core.minMaxLoc(mag);
+                    Mat blur = new Mat(), hf = new Mat();
+                    Imgproc.GaussianBlur(y, blur, new org.opencv.core.Size(0, 0), 1.6);
+                    Core.absdiff(y, blur, hf);
+                    Core.MinMaxLocResult mm = Core.minMaxLoc(hf);
                     int sens = Prefs.peakSens(this);
-                    double rel = sens == 0 ? 0.6 : sens == 2 ? 0.3 : 0.45;
-                    double abs = sens == 0 ? 60 : sens == 2 ? 25 : 40;
+                    double rel = sens == 0 ? 0.55 : sens == 2 ? 0.25 : 0.4;
+                    double abs = sens == 0 ? 28 : sens == 2 ? 12 : 18;
                     Mat mask = new Mat();
-                    Imgproc.threshold(mag, mask, Math.max(abs, mm.maxVal * rel), 255, Imgproc.THRESH_BINARY);
+                    Imgproc.threshold(hf, mask, Math.max(abs, mm.maxVal * rel), 255, Imgproc.THRESH_BINARY);
                     Imgproc.dilate(mask, mask, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, new org.opencv.core.Size(3, 3)));
                     rgba.setTo(new Scalar(40, 255, 70, 255), mask);
-                    gx.release(); gy.release(); mag.release(); mask.release();
+                    blur.release(); hf.release(); mask.release();
                 }
                 if (zb) {
                     if (stripes == null || stripes.rows() != h || stripes.cols() != w) {

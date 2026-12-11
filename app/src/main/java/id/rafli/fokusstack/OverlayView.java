@@ -45,6 +45,17 @@ public class OverlayView extends View {
         small.setShadowLayer(3 * dp, 0, 0, Color.BLACK);
     }
 
+    /**
+     * Jangan meminta ukuran sendiri: ikuti ukuran pratinjau. Tanpa ini, lapisan ini
+     * meminta tinggi penuh layar dan semua tombol terdorong keluar layar.
+     */
+    @Override
+    protected void onMeasure(int widthSpec, int heightSpec) {
+        int w = MeasureSpec.getMode(widthSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(widthSpec) : 0;
+        int h = MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(heightSpec) : 0;
+        setMeasuredDimension(w, h);
+    }
+
     public void setGrid(boolean g) { grid = g; invalidate(); }
     public void setLevel(boolean l) { level = l; invalidate(); }
 
