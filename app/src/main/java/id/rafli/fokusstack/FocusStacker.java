@@ -3,6 +3,7 @@ package id.rafli.fokusstack;
 import org.opencv.core.Core;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
+import org.opencv.core.MatOfDouble;
 import org.opencv.core.Scalar;
 import org.opencv.core.Size;
 import org.opencv.core.TermCriteria;
@@ -14,9 +15,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Menggabungkan beberapa foto dengan titik fokus berbeda menjadi satu foto tajam.
- * Tahap 1: selaraskan tiap foto (ECC affine, berantai ke foto sebelumnya) dan ukur ketajaman (Laplacian).
- * Tahap 2: ambil bagian paling tajam dari tiap foto dengan tepi yang dihaluskan.
+ * Menggabungkan foto-foto dengan titik fokus berbeda menjadi satu foto tajam.
+ *
+ * Tahap A: penyelarasan berantai (ECC) antarfoto bertetangga, lalu semua dirujuk ke foto ANCHOR.
+ * Tahap B: ukur ketajaman tiap foto (Laplacian) dan catat foto tertajam untuk tiap piksel.
+ * Tahap C: gabungkan bagian tertajam dengan tepi yang dihaluskan.
  */
 public class FocusStacker {
 
@@ -25,25 +28,66 @@ public class FocusStacker {
         void heatmap(Mat bgr);
     }
 
+    public static final int ALIGN_FAST = 0, ALIGN_BALANCED = 1, ALIGN_PRECISE = 2;
+
     public volatile boolean cancelled = false;
     private Mat finalHeat;
+    private final int rotation;
+    private final boolean applyExif;
+
+    /**
+     * @param rotation  putaran searah jarum jam untuk foto kamera (0/90/180/270)
+     * @param applyExif true untuk foto dari Galeri (ikuti tag orientasi EXIF, rotation diabaikan)
+     */
+    public FocusStacker(int rotation, boolean applyExif) {
+        this.rotation = rotation;
+        this.applyExif = applyExif;
+    }
 
     public Mat getHeatmap() { return finalHeat; }
 
-    private static Mat load(String path, int rotation) {
-        Mat m = Imgcodecs.imread(path, Imgcodecs.IMREAD_COLOR);
-        if (m.empty()) throw new RuntimeException("Foto tidak terbaca: " + path);
+    private Mat rotate(Mat m) {
+        if (applyExif) return m;
         int code = -1;
         if (rotation == 90) code = Core.ROTATE_90_CLOCKWISE;
         else if (rotation == 180) code = Core.ROTATE_180;
         else if (rotation == 270) code = Core.ROTATE_90_COUNTERCLOCKWISE;
-        if (code >= 0) {
-            Mat r = new Mat();
-            Core.rotate(m, r, code);
-            m.release();
-            return r;
-        }
-        return m;
+        if (code < 0) return m;
+        Mat r = new Mat();
+        Core.rotate(m, r, code);
+        m.release();
+        return r;
+    }
+
+    private int flags(int base) {
+        return applyExif ? base : (base | Imgcodecs.IMREAD_IGNORE_ORIENTATION);
+    }
+
+    public Mat loadColor(String path) {
+        Mat m = Imgcodecs.imread(path, flags(Imgcodecs.IMREAD_COLOR));
+        if (m.empty()) throw new RuntimeException("Foto tidak terbaca: " + path);
+        return rotate(m);
+    }
+
+    /** Foto kecil abu-abu (untuk thumbnail anchor & penyelarasan). */
+    public Mat loadSmallGray(String path, int reduceFlag) {
+        Mat m = Imgcodecs.imread(path, flags(reduceFlag));
+        if (m.empty()) throw new RuntimeException("Foto tidak terbaca: " + path);
+        return rotate(m);
+    }
+
+    private static int reduceFor(int alignMode) {
+        return alignMode == ALIGN_FAST ? Imgcodecs.IMREAD_REDUCED_GRAYSCALE_8
+                : alignMode == ALIGN_PRECISE ? Imgcodecs.IMREAD_REDUCED_GRAYSCALE_2
+                : Imgcodecs.IMREAD_REDUCED_GRAYSCALE_4;
+    }
+
+    private static Mat fit(Mat m, Size size) {
+        if (m.cols() == (int) size.width && m.rows() == (int) size.height) return m;
+        Mat r = new Mat();
+        Imgproc.resize(m, r, size, 0, 0, Imgproc.INTER_AREA);
+        m.release();
+        return r;
     }
 
     private static Mat warp(Mat src, Mat m3, Size size) {
@@ -65,20 +109,6 @@ public class FocusStacker {
         return lap;
     }
 
-    public static Mat heat(Mat idx, int n) {
-        double s = Math.min(1.0, 1200.0 / Math.max(idx.cols(), idx.rows()));
-        Mat small = new Mat();
-        Imgproc.resize(idx, small, new Size(), s, s, Imgproc.INTER_NEAREST);
-        Mat scaled = new Mat();
-        double k = n > 1 ? 255.0 / (n - 1) : 0;
-        small.convertTo(scaled, CvType.CV_8U, -k, 255); // dekat = kuning, jauh = ungu
-        small.release();
-        Mat col = new Mat();
-        Imgproc.applyColorMap(scaled, col, Imgproc.COLORMAP_PLASMA);
-        scaled.release();
-        return col;
-    }
-
     /** Peta ketajaman satu foto: bagian tajam kuning terang, bagian blur ungu gelap. */
     private static Mat scan(Mat measure) {
         double s = Math.min(1.0, 1200.0 / Math.max(measure.cols(), measure.rows()));
@@ -95,49 +125,78 @@ public class FocusStacker {
         return col;
     }
 
+    /** Peta kedalaman: foto ke-0 (titik dekat) kuning, foto terakhir (titik jauh) ungu. */
+    public static Mat heat(Mat idx, int n) {
+        double s = Math.min(1.0, 1200.0 / Math.max(idx.cols(), idx.rows()));
+        Mat small = new Mat();
+        Imgproc.resize(idx, small, new Size(), s, s, Imgproc.INTER_NEAREST);
+        Mat scaled = new Mat();
+        double k = n > 1 ? 255.0 / (n - 1) : 0;
+        small.convertTo(scaled, CvType.CV_8U, -k, 255);
+        small.release();
+        Mat col = new Mat();
+        Imgproc.applyColorMap(scaled, col, Imgproc.COLORMAP_PLASMA);
+        scaled.release();
+        return col;
+    }
+
+    /** Skor ketajaman bagian tengah foto (untuk menyarankan anchor). */
+    public static double centerSharpness(Mat gray) {
+        int w = gray.cols(), h = gray.rows();
+        Mat roi = gray.submat(h / 4, h * 3 / 4, w / 4, w * 3 / 4);
+        Mat lap = new Mat();
+        Imgproc.Laplacian(roi, lap, CvType.CV_64F);
+        MatOfDouble mean = new MatOfDouble();
+        MatOfDouble std = new MatOfDouble();
+        Core.meanStdDev(lap, mean, std);
+        double v = std.toArray()[0];
+        lap.release();
+        roi.release();
+        return v * v;
+    }
+
     private void checkCancel() {
         if (cancelled) throw new RuntimeException("dibatalkan");
     }
 
-    public Mat run(List<String> files, int rotation, Listener l) {
+    public Mat run(List<String> files, int anchor, int alignMode, Listener l) {
         final int n = files.size();
-        Mat[] warps = new Mat[n];
-        Mat prevSmall = null;
-        Mat best = null;
-        Mat indexMap = null;
-        Size size = null;
-        double scale = 1;
-        double sigma = 4;
+        anchor = Math.max(0, Math.min(n - 1, anchor));
 
-        // ---------- Tahap 1: selaraskan & ukur ketajaman ----------
+        // Ukuran penuh mengikuti foto anchor.
+        Size size;
+        {
+            Mat a = loadColor(files.get(anchor));
+            size = a.size();
+            a.release();
+        }
+
+        // ---------- Tahap A: penyelarasan ----------
+        Mat[] chain = new Mat[n];
+        Mat prevSmall = null;
+        Size smallSize = null;
+        double scale = 1;
+        int iters = alignMode == ALIGN_FAST ? 30 : alignMode == ALIGN_PRECISE ? 120 : 60;
+        double eps = alignMode == ALIGN_FAST ? 1e-4 : alignMode == ALIGN_PRECISE ? 1e-6 : 1e-5;
+        int motion = alignMode == ALIGN_FAST ? Video.MOTION_TRANSLATION : Video.MOTION_AFFINE;
         for (int i = 0; i < n; i++) {
             checkCancel();
-            l.progress("Menyelaraskan & mengukur ketajaman " + (i + 1) + "/" + n, (int) (i * 55.0 / n));
-            Mat img = load(files.get(i), rotation);
-            if (size == null) {
-                size = img.size();
-                scale = Math.min(1.0, 1000.0 / Math.max(img.cols(), img.rows()));
-                sigma = Math.max(2.0, Math.max(img.cols(), img.rows()) / 600.0);
-            } else if (img.cols() != (int) size.width || img.rows() != (int) size.height) {
-                Mat r = new Mat();
-                Imgproc.resize(img, r, size);
-                img.release();
-                img = r;
+            l.progress("Menyelaraskan " + (i + 1) + "/" + n, (int) (i * 20.0 / n));
+            Mat small = loadSmallGray(files.get(i), reduceFor(alignMode));
+            if (smallSize == null) {
+                smallSize = small.size();
+                scale = smallSize.width / size.width;
+            } else {
+                small = fit(small, smallSize);
             }
-            Mat gray = new Mat();
-            Imgproc.cvtColor(img, gray, Imgproc.COLOR_BGR2GRAY);
-            img.release();
-            Mat small = new Mat();
-            Imgproc.resize(gray, small, new Size(), scale, scale, Imgproc.INTER_AREA);
-
             if (i == 0) {
-                warps[0] = Mat.eye(3, 3, CvType.CV_64F);
+                chain[0] = Mat.eye(3, 3, CvType.CV_64F);
             } else {
                 Mat w = Mat.eye(2, 3, CvType.CV_32F);
                 boolean ok;
                 try {
-                    Video.findTransformECC(prevSmall, small, w, Video.MOTION_AFFINE,
-                            new TermCriteria(TermCriteria.COUNT + TermCriteria.EPS, 60, 1e-5), new Mat(), 5);
+                    Video.findTransformECC(prevSmall, small, w, motion,
+                            new TermCriteria(TermCriteria.COUNT + TermCriteria.EPS, iters, eps), new Mat(), 5);
                     double a = w.get(0, 0)[0], b = w.get(0, 1)[0], c = w.get(1, 0)[0], d = w.get(1, 1)[0];
                     double tx = w.get(0, 2)[0], ty = w.get(1, 2)[0];
                     ok = Math.abs(a - 1) < 0.08 && Math.abs(d - 1) < 0.08 && Math.abs(b) < 0.05 && Math.abs(c) < 0.05
@@ -157,13 +216,38 @@ public class FocusStacker {
                 }
                 w.release();
                 Mat comp = new Mat();
-                Core.gemm(w3, warps[i - 1], 1, new Mat(), 0, comp);
+                Core.gemm(w3, chain[i - 1], 1, new Mat(), 0, comp);
                 w3.release();
-                warps[i] = comp;
+                chain[i] = comp;
             }
             if (prevSmall != null) prevSmall.release();
             prevSmall = small;
+        }
+        if (prevSmall != null) prevSmall.release();
 
+        // Rujuk semua ke anchor: R_i = C_i * inv(C_anchor)
+        Mat invA = new Mat();
+        Core.invert(chain[anchor], invA);
+        Mat[] warps = new Mat[n];
+        for (int i = 0; i < n; i++) {
+            Mat r = new Mat();
+            Core.gemm(chain[i], invA, 1, new Mat(), 0, r);
+            warps[i] = r;
+            chain[i].release();
+        }
+        invA.release();
+
+        // ---------- Tahap B: ukur ketajaman ----------
+        double sigma = Math.max(2.0, Math.max(size.width, size.height) / 600.0);
+        Mat best = null;
+        Mat indexMap = null;
+        for (int i = 0; i < n; i++) {
+            checkCancel();
+            l.progress("Mengukur ketajaman " + (i + 1) + "/" + n, 20 + (int) (i * 40.0 / n));
+            Mat img = fit(loadColor(files.get(i)), size);
+            Mat gray = new Mat();
+            Imgproc.cvtColor(img, gray, Imgproc.COLOR_BGR2GRAY);
+            img.release();
             Mat ag = warp(gray, warps[i], size);
             gray.release();
             Mat m = measure(ag, sigma);
@@ -183,7 +267,6 @@ public class FocusStacker {
                 m.release();
             }
         }
-        if (prevSmall != null) prevSmall.release();
         if (best != null) best.release();
 
         // Haluskan peta pilihan agar tidak ada bintik-bintik.
@@ -200,14 +283,14 @@ public class FocusStacker {
         finalHeat = heat(idx, n);
         l.heatmap(finalHeat);
 
-        // ---------- Tahap 2: gabungkan ----------
+        // ---------- Tahap C: gabungkan ----------
         double blendSigma = Math.max(1.5, Math.max(size.width, size.height) / 1500.0);
         List<Mat> acc = new ArrayList<>();
         for (int c = 0; c < 3; c++) acc.add(Mat.zeros(size, CvType.CV_32F));
         Mat wsum = Mat.zeros(size, CvType.CV_32F);
         for (int i = 0; i < n; i++) {
             checkCancel();
-            l.progress("Menggabungkan " + (i + 1) + "/" + n, 55 + (int) (i * 43.0 / n));
+            l.progress("Menggabungkan " + (i + 1) + "/" + n, 60 + (int) (i * 38.0 / n));
             Mat mask = new Mat();
             Core.compare(idx, new Scalar(i), mask, Core.CMP_EQ);
             if (Core.countNonZero(mask) == 0) { mask.release(); continue; }
@@ -216,13 +299,7 @@ public class FocusStacker {
             mask.release();
             Imgproc.GaussianBlur(wf, wf, new Size(0, 0), blendSigma);
 
-            Mat img = load(files.get(i), rotation);
-            if (img.cols() != (int) size.width || img.rows() != (int) size.height) {
-                Mat r = new Mat();
-                Imgproc.resize(img, r, size);
-                img.release();
-                img = r;
-            }
+            Mat img = fit(loadColor(files.get(i)), size);
             Mat al = warp(img, warps[i], size);
             img.release();
             List<Mat> ch = new ArrayList<>();

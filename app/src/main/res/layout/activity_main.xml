@@ -11,13 +11,15 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:fontFamily="monospace"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="6dp"
+        android:maxLines="1"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="4dp"
         android:text="MANUAL"
         android:textColor="#FFC94D"
-        android:textSize="12sp" />
+        android:textSize="11sp" />
 
     <FrameLayout
+        android:id="@+id/previewFrame"
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
@@ -30,8 +32,21 @@
             android:id="@+id/peakView"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:alpha="0.8"
+            android:alpha="0.85"
             android:scaleType="fitXY" />
+
+        <id.rafli.fokusstack.OverlayView
+            android:id="@+id/overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <id.rafli.fokusstack.HistogramView
+            android:id="@+id/histo"
+            android:layout_width="120dp"
+            android:layout_height="52dp"
+            android:layout_gravity="bottom|start"
+            android:layout_margin="8dp"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/tvLoupe"
@@ -42,7 +57,7 @@
             android:background="#99000000"
             android:paddingHorizontal="8dp"
             android:paddingVertical="3dp"
-            android:text="LUPA 4x · ketuk untuk kembali"
+            android:text="LUPA 4x"
             android:textColor="#FFC94D"
             android:textSize="12sp"
             android:visibility="gone" />
@@ -67,6 +82,7 @@
     </FrameLayout>
 
     <ScrollView
+        android:id="@+id/ctlScroll"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
@@ -76,7 +92,69 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="10dp">
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="6dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+            <TextView
+                android:id="@+id/tgPeak"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:gravity="center"
+                android:paddingVertical="5dp"
+                android:text="Peaking"
+                android:textSize="11sp" />
+            <TextView
+                android:id="@+id/tgZebra"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:gravity="center"
+                android:paddingVertical="5dp"
+                android:text="Zebra"
+                android:textSize="11sp" />
+            <TextView
+                android:id="@+id/tgHisto"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:gravity="center"
+                android:paddingVertical="5dp"
+                android:text="Histogram"
+                android:textSize="11sp" />
+            <TextView
+                android:id="@+id/tgGrid"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:gravity="center"
+                android:paddingVertical="5dp"
+                android:text="Grid"
+                android:textSize="11sp" />
+            <TextView
+                android:id="@+id/tgLevel"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:gravity="center"
+                android:paddingVertical="5dp"
+                android:text="Waterpas"
+                android:textSize="11sp" />
+            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/zoomRow"
@@ -85,51 +163,71 @@
                 android:gravity="center"
                 android:orientation="horizontal" />
 
-            <TextView
-                android:id="@+id/tvFocus"
-                style="@style/Ctl"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:text="Fokus" />
-
-            <SeekBar
-                android:id="@+id/sbFocus"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:max="1000"
-                android:paddingVertical="10dp" />
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
                 android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnNear"
-                    style="@style/Btn"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Set titik DEKAT" />
-
-                <Button
-                    android:id="@+id/btnFar"
-                    style="@style/Btn"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Set titik JAUH" />
-            </LinearLayout>
-
             <TextView
-                android:id="@+id/tvRange"
-                style="@style/Ctl"
-                android:layout_width="match_parent"
+                android:id="@+id/chipIso"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:text="Dekat: -   |   Jauh: -"
-                android:textColor="#BBBBBB" />
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingVertical="6dp"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+            <TextView
+                android:id="@+id/chipSs"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingVertical="6dp"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+            <TextView
+                android:id="@+id/chipEv"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingVertical="6dp"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+            <TextView
+                android:id="@+id/chipMf"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingVertical="6dp"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+            <TextView
+                android:id="@+id/chipWb"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_margin="2dp"
+                android:layout_weight="1"
+                android:background="@drawable/chip_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:paddingVertical="6dp"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -139,128 +237,118 @@
                 android:orientation="horizontal">
 
                 <TextView
+                    android:id="@+id/tvDial"
                     style="@style/Ctl"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Jumlah foto" />
+                    android:paddingStart="4dp"
+                    android:text="MF" />
 
                 <Button
-                    android:id="@+id/btnMinus"
+                    android:id="@+id/btnAuto"
                     style="@style/Btn"
-                    android:layout_width="56dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="−" />
-
-                <TextView
-                    android:id="@+id/tvCount"
-                    style="@style/Ctl"
-                    android:layout_width="48dp"
-                    android:layout_height="wrap_content"
-                    android:gravity="center"
-                    android:text="15"
-                    android:textSize="18sp" />
-
-                <Button
-                    android:id="@+id/btnPlus"
-                    style="@style/Btn"
-                    android:layout_width="56dp"
-                    android:layout_height="wrap_content"
-                    android:text="+" />
+                    android:minWidth="72dp"
+                    android:text="Auto" />
             </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/sbDial"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:max="1000"
+                android:paddingVertical="10dp" />
+
+            <TextView
+                android:id="@+id/tvRange"
+                style="@style/Ctl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:paddingStart="4dp"
+                android:text="Rentang fokus" />
+
+            <id.rafli.fokusstack.RangeBarView
+                android:id="@+id/rangeBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnExpMode"
-                    style="@style/Btn"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Eksposur: Auto" />
-
-                <Button
-                    android:id="@+id/btnTorch"
-                    style="@style/Btn"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Senter: Mati" />
-
-                <Button
-                    android:id="@+id/btnCam"
-                    style="@style/Btn"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Kamera" />
+        <Button
+            android:id="@+id/btnNear"
+            style="@style/Btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="D = fokus sekarang" />
+        <Button
+            android:id="@+id/btnFar"
+            style="@style/Btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="J = fokus sekarang" />
             </LinearLayout>
 
             <LinearLayout
-                android:id="@+id/autoGroup"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical">
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/tvEv"
+                    android:id="@+id/tvCount"
                     style="@style/Ctl"
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:text="EV 0" />
+                    android:layout_weight="1"
+                    android:paddingStart="4dp"
+                    android:text="Jumlah foto: 15" />
 
-                <SeekBar
-                    android:id="@+id/sbEv"
-                    android:layout_width="match_parent"
+                <Button
+                    android:id="@+id/btnMinus"
+                    style="@style/Btn"
+                    android:layout_width="52dp"
                     android:layout_height="wrap_content"
-                    android:paddingVertical="8dp" />
+                    android:text="−" />
+
+                <Button
+                    android:id="@+id/btnPlus"
+                    style="@style/Btn"
+                    android:layout_width="52dp"
+                    android:layout_height="wrap_content"
+                    android:text="+" />
             </LinearLayout>
 
-            <LinearLayout
-                android:id="@+id/manualGroup"
+            <SeekBar
+                android:id="@+id/sbFrames"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:visibility="gone">
+                android:max="97"
+                android:paddingVertical="8dp" />
 
-                <TextView
-                    android:id="@+id/tvIso"
-                    style="@style/Ctl"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="ISO" />
-
-                <SeekBar
-                    android:id="@+id/sbIso"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:max="1000"
-                    android:paddingVertical="8dp" />
-
-                <TextView
-                    android:id="@+id/tvShutter"
-                    style="@style/Ctl"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="Shutter" />
-
-                <SeekBar
-                    android:id="@+id/sbShutter"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:max="1000"
-                    android:paddingVertical="8dp" />
-            </LinearLayout>
+            <TextView
+                android:id="@+id/tvStep"
+                style="@style/Ctl"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="4dp"
+                android:textColor="#BBBBBB"
+                android:textSize="12sp" />
 
             <TextView
                 style="@style/Ctl"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Cara pakai: pasang HP di tripod. Ketuk pratinjau untuk lupa 4x agar fokus lebih teliti. Geser Fokus sampai bagian objek yang paling dekat tampak hijau, tekan Set titik DEKAT. Geser lagi sampai bagian paling jauh hijau, tekan Set titik JAUH. Lalu tekan STACK dan jangan sentuh HP sampai selesai."
+                android:paddingStart="4dp"
+                android:text="Cara pakai: pasang HP di tripod. Ketuk pratinjau untuk fokus otomatis di titik itu, ketuk dua kali untuk mengembalikan eksposur ke Auto. Geser penanda D ke bagian objek yang paling dekat dan J ke bagian paling jauh (pratinjau ikut berpindah dan lupa menyala supaya terlihat jelas). Lalu tekan STACK, atau tombol volume, dan jangan sentuh HP sampai selesai."
                 android:textColor="#8A8F99"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -273,15 +361,13 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:padding="6dp">
-
         <Button
-            android:id="@+id/btnPeak"
+            android:id="@+id/btnLoupe"
             style="@style/Btn"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="Peaking: ON" />
-
+            android:layout_weight="0.9"
+            android:text="Lupa" />
         <Button
             android:id="@+id/btnPhoto"
             style="@style/Btn"
@@ -289,24 +375,22 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="FOTO" />
-
         <Button
             android:id="@+id/btnStack"
             style="@style/Btn"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1.3"
-            android:backgroundTint="#7B2FF7"
+            android:layout_weight="1.4"
             android:text="STACK"
+            android:backgroundTint="#7B2FF7"
             android:textColor="#FFFFFF"
             android:textStyle="bold" />
-
         <Button
-            android:id="@+id/btnInfo"
+            android:id="@+id/btnMore"
             style="@style/Btn"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="0.8"
-            android:text="Info" />
+            android:layout_weight="0.7"
+            android:text="⋯" />
     </LinearLayout>
 </LinearLayout>

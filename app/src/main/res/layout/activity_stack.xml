@@ -7,6 +7,7 @@
     android:orientation="vertical">
 
     <TextView
+        android:id="@+id/tvTitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center"
@@ -39,6 +40,22 @@
         android:layout_marginHorizontal="16dp"
         android:max="100" />
 
+    <HorizontalScrollView
+        android:id="@+id/anchorScroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/anchorRow"
+            android:layout_width="wrap_content"
+            android:layout_height="84dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="6dp" />
+    </HorizontalScrollView>
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -51,7 +68,28 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Peta fokus" />
+            android:text="Peta kedalaman"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnRaw"
+            style="@style/Btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Simpan foto mentah"
+            android:visibility="gone" />
+
+        <Button
+            android:id="@+id/btnStart"
+            style="@style/Btn"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1.4"
+            android:backgroundTint="#7B2FF7"
+            android:text="Mulai stack"
+            android:textColor="#FFFFFF"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btnSave"
@@ -61,7 +99,8 @@
             android:layout_weight="1"
             android:backgroundTint="#7B2FF7"
             android:text="Simpan"
-            android:textColor="#FFFFFF" />
+            android:textColor="#FFFFFF"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btnDiscard"

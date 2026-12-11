@@ -10,10 +10,15 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.Matrix;
 import android.graphics.Color;
 import android.graphics.ImageFormat;
+import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
@@ -22,17 +27,23 @@ import android.hardware.camera2.CameraMetadata;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.TotalCaptureResult;
+import android.hardware.camera2.params.MeteringRectangle;
 import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Range;
 import android.util.Size;
 import android.util.TypedValue;
+import android.view.GestureDetector;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.OrientationEventListener;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
@@ -41,6 +52,7 @@ import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -51,6 +63,8 @@ import org.opencv.android.Utils;
 import org.opencv.core.Core;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
+import org.opencv.core.MatOfFloat;
+import org.opencv.core.MatOfInt;
 import org.opencv.core.Scalar;
 import org.opencv.imgproc.Imgproc;
 
@@ -60,17 +74,23 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements SensorEventListener {
 
-    private static final int REQ_CAM = 10;
+    private static final int REQ_CAM = 10, REQ_PICK = 11;
     private static final float[] ZOOMS = {0.6f, 1f, 2f, 3f, 5f, 10f};
+    private static final int P_ISO = 0, P_SS = 1, P_EV = 2, P_MF = 3, P_WB = 4;
+    private static final int[] WB_ALL = {CameraMetadata.CONTROL_AWB_MODE_AUTO, CameraMetadata.CONTROL_AWB_MODE_DAYLIGHT,
+            CameraMetadata.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT, CameraMetadata.CONTROL_AWB_MODE_SHADE,
+            CameraMetadata.CONTROL_AWB_MODE_FLUORESCENT, CameraMetadata.CONTROL_AWB_MODE_INCANDESCENT};
+    private static final String[] WB_ALL_L = {"Auto", "Siang", "Berawan", "Teduh", "Neon", "Lampu"};
 
-    // Kamera
+    // ---- kamera
     private CameraManager manager;
     private String cameraId;
     private CameraDevice device;
@@ -78,63 +98,83 @@ public class MainActivity extends Activity {
     private ImageReader yuvReader, jpegReader;
     private Surface previewSurface;
     private Size previewSize;
+    private Rect activeArray;
+    private int maxAfRegions = 0;
     private HandlerThread camThread, anaThread;
     private Handler camHandler, anaHandler;
+    private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean opening = false;
     private final Object reqLock = new Object();
 
-    // Tampilan
+    // ---- tampilan
     private AutoFitTextureView texture;
     private ImageView peakView;
-    private TextView tvLoupe;
+    private OverlayView overlay;
+    private HistogramView histo;
+    private TextView tvStatus, tvDial, tvRange, tvCount, tvStep, tvLoupe;
+    private TextView[] chips;
+    private TextView tgPeak, tgZebra, tgHisto, tgGrid, tgLevel;
+    private SeekBar sbDial, sbFrames;
+    private Button btnAuto, btnTorchDummy;
+    private RangeBarView rangeBar;
+    private LinearLayout zoomRow, thumbRow;
     private HorizontalScrollView thumbScroll;
-    private LinearLayout thumbRow;
-    private boolean loupe = false;
-    private TextView tvStatus, tvFocus, tvRange, tvCount, tvEv, tvIso, tvShutter;
-    private SeekBar sbFocus, sbEv, sbIso, sbShutter;
-    private LinearLayout zoomRow, autoGroup, manualGroup;
-    private Button btnExpMode, btnTorch, btnPeak;
 
-    // Pengaturan
+    // ---- pengaturan kamera
     private int sensorOrientation = 90;
-    private float logicalMinFocus = 0f;
     private volatile float maxDiopter = 0f;
-    private volatile float focusDiopter = 0f;
-    private int focusProgress = 300;
+    private volatile float focusNorm = 0.5f;
     private boolean uncalibrated = false;
     private volatile float zoomRatio = 1f;
     private Range<Float> zoomRange;
     private boolean manualSensor = false;
-    private volatile boolean manualExposure = false;
+    private volatile boolean manualExp = false;
     private volatile int iso = 100;
     private volatile long expNs = 10_000_000L;
     private volatile int evIndex = 0;
     private Range<Integer> isoRange, evRange;
     private Range<Long> expRange;
-    private volatile boolean peaking = true, torch = false;
-    private Float nearD = null, farD = null;
+    private int[] wbModes = {CameraMetadata.CONTROL_AWB_MODE_AUTO};
+    private String[] wbLabels = {"Auto"};
+    private volatile int wbIdx = 0;
+    private int selected = P_MF;
+    private volatile boolean peaking = true, zebra = false, histogram = true, torch = false;
+    private boolean grid = false, level = false;
     private int frameCount = 15;
     private volatile boolean busy = false;
 
-    // Hasil terakhir dari kamera
+    // ---- lupa
+    private boolean loupe = false, autoLoupeOn = false;
+    private float pivotX = -1, pivotY = -1;
+    private final Runnable autoLoupeOff = () -> { if (autoLoupeOn && loupe) setLoupe(false); autoLoupeOn = false; };
+
+    // ---- hasil terakhir dari kamera
     private volatile String activePhys = null;
-    private volatile Integer lastIso;
+    private volatile Integer lastIso, lastAfState;
     private volatile Long lastExp;
     private volatile Float lastFocus;
     private volatile Integer lastLensState;
-    private long lastStatusMs = 0, lastPeakMs = 0;
+    private long lastStatusMs = 0, lastAnaMs = 0;
 
-    // Sinkronisasi saat memotret beruntun
-    private volatile CountDownLatch focusLatch;
+    // ---- sinkronisasi
+    private volatile CountDownLatch focusLatch, imageLatch, afLatch;
     private volatile float waitTarget;
-    private volatile CountDownLatch imageLatch;
+    private volatile int matchCount = 0, matchNeed = 1;
     private volatile File pendingFile;
-    private volatile boolean pendingToGallery;
-    private volatile boolean lastSaveOk;
+    private volatile boolean pendingToGallery, lastSaveOk;
+    private volatile boolean afMode = false;
+    private volatile MeteringRectangle[] afRegions;
 
+    // ---- sensor & orientasi
+    private SensorManager sensors;
+    private OrientationEventListener orientListener;
+    private volatile int deviceDeg = 0;
+
+    // ---- analisis pratinjau
     private final Bitmap[] peakBmp = new Bitmap[2];
     private int peakIdx = 0;
     private byte[] yBytes;
+    private Mat stripes;
 
     private static class Exp {
         boolean manual;
@@ -143,7 +183,7 @@ public class MainActivity extends Activity {
         boolean lock;
     }
 
-    // ------------------------------------------------------------------ siklus hidup
+    // ================================================================== siklus hidup
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -152,34 +192,35 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         OpenCVLoader.initLocal();
         manager = (CameraManager) getSystemService(Context.CAMERA_SERVICE);
+        sensors = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
 
         texture = findViewById(R.id.texture);
         peakView = findViewById(R.id.peakView);
+        overlay = findViewById(R.id.overlay);
+        histo = findViewById(R.id.histo);
         tvStatus = findViewById(R.id.tvStatus);
-        tvFocus = findViewById(R.id.tvFocus);
+        tvDial = findViewById(R.id.tvDial);
         tvRange = findViewById(R.id.tvRange);
         tvCount = findViewById(R.id.tvCount);
-        tvEv = findViewById(R.id.tvEv);
-        tvIso = findViewById(R.id.tvIso);
-        tvShutter = findViewById(R.id.tvShutter);
-        sbFocus = findViewById(R.id.sbFocus);
-        sbEv = findViewById(R.id.sbEv);
-        sbIso = findViewById(R.id.sbIso);
-        sbShutter = findViewById(R.id.sbShutter);
-        zoomRow = findViewById(R.id.zoomRow);
-        autoGroup = findViewById(R.id.autoGroup);
-        manualGroup = findViewById(R.id.manualGroup);
-        btnExpMode = findViewById(R.id.btnExpMode);
-        btnTorch = findViewById(R.id.btnTorch);
-        btnPeak = findViewById(R.id.btnPeak);
+        tvStep = findViewById(R.id.tvStep);
         tvLoupe = findViewById(R.id.tvLoupe);
-        thumbScroll = findViewById(R.id.thumbScroll);
+        sbDial = findViewById(R.id.sbDial);
+        sbFrames = findViewById(R.id.sbFrames);
+        btnAuto = findViewById(R.id.btnAuto);
+        rangeBar = findViewById(R.id.rangeBar);
+        zoomRow = findViewById(R.id.zoomRow);
         thumbRow = findViewById(R.id.thumbRow);
+        thumbScroll = findViewById(R.id.thumbScroll);
+        chips = new TextView[]{findViewById(R.id.chipIso), findViewById(R.id.chipSs), findViewById(R.id.chipEv),
+                findViewById(R.id.chipMf), findViewById(R.id.chipWb)};
+        tgPeak = findViewById(R.id.tgPeak);
+        tgZebra = findViewById(R.id.tgZebra);
+        tgHisto = findViewById(R.id.tgHisto);
+        tgGrid = findViewById(R.id.tgGrid);
+        tgLevel = findViewById(R.id.tgLevel);
 
-        texture.setOnTouchListener((v, ev) -> {
-            if (ev.getAction() == MotionEvent.ACTION_UP) toggleLoupe(ev.getX(), ev.getY());
-            return true;
-        });
+        frameCount = Math.max(3, Math.min(100, Prefs.get(this, Prefs.FRAMES, 15)));
+        rangeBar.setRange(Prefs.getF(this, Prefs.NEAR, 0.8f), Prefs.getF(this, Prefs.FAR, 0.2f));
 
         texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override public void onSurfaceTextureAvailable(SurfaceTexture s, int w, int h) { openCamera(); }
@@ -188,63 +229,83 @@ public class MainActivity extends Activity {
             @Override public void onSurfaceTextureUpdated(SurfaceTexture s) {}
         });
 
-        sbFocus.setOnSeekBarChangeListener(new SimpleSeek() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
-                if (!user) return;
-                focusProgress = p;
-                focusDiopter = maxDiopter * p / 1000f;
-                updateFocusLabel();
-                updatePreview();
+        final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent e) { return true; }
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                pivotX = e.getX();
+                pivotY = e.getY();
+                startAf(e.getX(), e.getY());
+                return true;
+            }
+            @Override public boolean onDoubleTap(MotionEvent e) {
+                resetAuto();
+                return true;
+            }
+            @Override public void onLongPress(MotionEvent e) {
+                pivotX = e.getX();
+                pivotY = e.getY();
+                autoLoupeOn = false;
+                setLoupe(!loupe);
             }
         });
-        sbEv.setOnSeekBarChangeListener(new SimpleSeek() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
-                if (!user || evRange == null) return;
-                evIndex = evRange.getLower() + p;
-                tvEv.setText("EV " + (evIndex > 0 ? "+" : "") + evIndex);
-                updatePreview();
-            }
+        texture.setOnTouchListener((v, ev) -> gd.onTouchEvent(ev));
+
+        for (int i = 0; i < chips.length; i++) {
+            final int p = i;
+            chips[i].setOnClickListener(v -> selectParam(p));
+        }
+        sbDial.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) onDial(p); }
+            @Override public void onStartTrackingTouch(SeekBar s) { if (selected == P_MF) autoLoupeStart(); }
+            @Override public void onStopTrackingTouch(SeekBar s) { if (selected == P_MF) autoLoupeStop(); }
         });
-        sbIso.setOnSeekBarChangeListener(new SimpleSeek() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
-                if (!user || isoRange == null) return;
-                double lo = isoRange.getLower(), hi = isoRange.getUpper();
-                iso = (int) Math.round(lo * Math.pow(hi / lo, p / 1000.0));
-                tvIso.setText("ISO " + iso);
-                updatePreview();
-            }
+        btnAuto.setOnClickListener(v -> onAutoButton());
+
+        rangeBar.setListener((near, far, which, done) -> {
+            Prefs.setF(this, Prefs.NEAR, near);
+            Prefs.setF(this, Prefs.FAR, far);
+            setFocusNorm(which == 0 ? near : far, true);
+            updateRangeLabel();
+            if (!done) autoLoupeStart(); else autoLoupeStop();
         });
-        sbShutter.setOnSeekBarChangeListener(new SimpleSeek() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
-                if (!user || expRange == null) return;
-                double lo = expLo(), hi = expHi();
-                expNs = Math.round(lo * Math.pow(hi / lo, p / 1000.0));
-                tvShutter.setText("Shutter " + Util.shutter(expNs));
-                updatePreview();
-            }
+        findViewById(R.id.btnNear).setOnClickListener(v -> {
+            rangeBar.setRange(focusNorm, rangeBar.getFar());
+            Prefs.setF(this, Prefs.NEAR, focusNorm);
+            updateRangeLabel();
+        });
+        findViewById(R.id.btnFar).setOnClickListener(v -> {
+            rangeBar.setRange(rangeBar.getNear(), focusNorm);
+            Prefs.setF(this, Prefs.FAR, focusNorm);
+            updateRangeLabel();
+        });
+        findViewById(R.id.btnMinus).setOnClickListener(v -> setFrames(frameCount - 1));
+        findViewById(R.id.btnPlus).setOnClickListener(v -> setFrames(frameCount + 1));
+        sbFrames.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) setFrames(3 + p); }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
         });
 
-        findViewById(R.id.btnNear).setOnClickListener(v -> { nearD = focusDiopter; updateRangeLabel(); });
-        findViewById(R.id.btnFar).setOnClickListener(v -> { farD = focusDiopter; updateRangeLabel(); });
-        findViewById(R.id.btnMinus).setOnClickListener(v -> { frameCount = Math.max(3, frameCount - 1); tvCount.setText(String.valueOf(frameCount)); });
-        findViewById(R.id.btnPlus).setOnClickListener(v -> { frameCount = Math.min(40, frameCount + 1); tvCount.setText(String.valueOf(frameCount)); });
-        btnExpMode.setOnClickListener(v -> toggleExposure());
-        btnTorch.setOnClickListener(v -> {
-            torch = !torch;
-            btnTorch.setText(torch ? "Senter: Nyala" : "Senter: Mati");
-            updatePreview();
-        });
-        btnPeak.setOnClickListener(v -> {
-            peaking = !peaking;
-            btnPeak.setText(peaking ? "Peaking: ON" : "Peaking: OFF");
-            peakView.setVisibility(peaking ? View.VISIBLE : View.INVISIBLE);
-        });
-        findViewById(R.id.btnCam).setOnClickListener(v -> chooseCamera());
-        findViewById(R.id.btnInfo).setOnClickListener(v -> showInfo());
+        tgPeak.setOnClickListener(v -> { peaking = !peaking; refreshToggles(); });
+        tgZebra.setOnClickListener(v -> { zebra = !zebra; refreshToggles(); });
+        tgHisto.setOnClickListener(v -> { histogram = !histogram; refreshToggles(); });
+        tgGrid.setOnClickListener(v -> { grid = !grid; overlay.setGrid(grid); refreshToggles(); });
+        tgLevel.setOnClickListener(v -> { level = !level; overlay.setLevel(level); registerLevel(); refreshToggles(); });
+
+        findViewById(R.id.btnLoupe).setOnClickListener(v -> { autoLoupeOn = false; setLoupe(!loupe); });
         findViewById(R.id.btnStack).setOnClickListener(v -> startStack());
         findViewById(R.id.btnPhoto).setOnClickListener(v -> takePhoto());
+        findViewById(R.id.btnMore).setOnClickListener(this::showMore);
 
-        tvCount.setText(String.valueOf(frameCount));
+        orientListener = new OrientationEventListener(this) {
+            @Override public void onOrientationChanged(int o) {
+                if (o == ORIENTATION_UNKNOWN) return;
+                deviceDeg = ((o + 45) / 90 * 90) % 360;
+            }
+        };
+
+        setFrames(frameCount);
+        refreshToggles();
         cameraId = defaultCamera();
     }
 
@@ -252,11 +313,15 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         startThreads();
+        if (orientListener.canDetectOrientation()) orientListener.enable();
+        registerLevel();
         if (texture.isAvailable()) openCamera();
     }
 
     @Override
     protected void onPause() {
+        orientListener.disable();
+        sensors.unregisterListener(this);
         closeCamera();
         stopThreads();
         super.onPause();
@@ -272,6 +337,27 @@ public class MainActivity extends Activity {
                 toast("Izin kamera diperlukan.");
             }
         }
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+            int mode = Prefs.volume(this);
+            if (mode == 2) return super.onKeyDown(keyCode, event);
+            if (event.getRepeatCount() == 0) {
+                if (mode == 0) startStack(); else takePhoto();
+            }
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, KeyEvent event) {
+        if ((keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP) && Prefs.volume(this) != 2) {
+            return true;
+        }
+        return super.onKeyUp(keyCode, event);
     }
 
     private void startThreads() {
@@ -298,7 +384,25 @@ public class MainActivity extends Activity {
         return "0";
     }
 
-    // ------------------------------------------------------------------ buka / tutup kamera
+    // ================================================================== waterpas
+
+    private void registerLevel() {
+        sensors.unregisterListener(this);
+        if (!level) return;
+        Sensor s = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY);
+        if (s == null) s = sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        if (s != null) sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_UI);
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent e) {
+        overlay.setGravity(e.values[0], e.values[1], e.values[2]);
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    // ================================================================== buka / tutup kamera
 
     private void openCamera() {
         if (device != null || opening) return;
@@ -312,18 +416,33 @@ public class MainActivity extends Activity {
             Integer so = c.get(CameraCharacteristics.SENSOR_ORIENTATION);
             sensorOrientation = so == null ? 90 : so;
             Float mf = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
-            logicalMinFocus = mf == null ? 0f : mf;
-            maxDiopter = logicalMinFocus;
+            maxDiopter = mf == null ? 0f : mf;
             Integer cal = c.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION);
             uncalibrated = cal != null && cal == CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED;
             zoomRange = c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+            activeArray = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
+            Integer mr = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF);
+            maxAfRegions = mr == null ? 0 : mr;
             int[] caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
             manualSensor = false;
             if (caps != null) for (int x : caps) if (x == CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) manualSensor = true;
             isoRange = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
             expRange = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
             evRange = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
+            int[] awb = c.get(CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES);
+            List<Integer> modes = new ArrayList<>();
+            List<String> labels = new ArrayList<>();
+            for (int k = 0; k < WB_ALL.length; k++) {
+                boolean ok = k == 0;
+                if (awb != null) for (int x : awb) if (x == WB_ALL[k]) ok = true;
+                if (ok) { modes.add(WB_ALL[k]); labels.add(WB_ALL_L[k]); }
+            }
+            wbModes = new int[modes.size()];
+            for (int k = 0; k < wbModes.length; k++) wbModes[k] = modes.get(k);
+            wbLabels = labels.toArray(new String[0]);
+            wbIdx = 0;
             activePhys = null;
+            if (!manualSensor) manualExp = false;
 
             StreamConfigurationMap map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
             if (map == null) throw new IllegalStateException("tidak ada konfigurasi stream");
@@ -336,9 +455,7 @@ public class MainActivity extends Activity {
             jpegReader = ImageReader.newInstance(jpg.getWidth(), jpg.getHeight(), ImageFormat.JPEG, 3);
             jpegReader.setOnImageAvailableListener(this::onJpeg, camHandler);
 
-            // Layar tegak: lebar:tinggi = sisi pendek:sisi panjang
             texture.setAspectRatio(previewSize.getHeight(), previewSize.getWidth());
-
             zoomRatio = 1f;
             setupControlsForCamera();
             opening = true;
@@ -362,16 +479,8 @@ public class MainActivity extends Activity {
     }
 
     private final CameraDevice.StateCallback stateCb = new CameraDevice.StateCallback() {
-        @Override public void onOpened(CameraDevice d) {
-            opening = false;
-            device = d;
-            createSession();
-        }
-        @Override public void onDisconnected(CameraDevice d) {
-            opening = false;
-            d.close();
-            device = null;
-        }
+        @Override public void onOpened(CameraDevice d) { opening = false; device = d; createSession(); }
+        @Override public void onDisconnected(CameraDevice d) { opening = false; d.close(); device = null; }
         @Override public void onError(CameraDevice d, int error) {
             opening = false;
             d.close();
@@ -393,9 +502,7 @@ public class MainActivity extends Activity {
                             synchronized (reqLock) { session = s; }
                             updatePreview();
                         }
-                        @Override public void onConfigureFailed(CameraCaptureSession s) {
-                            toast("Konfigurasi kamera gagal");
-                        }
+                        @Override public void onConfigureFailed(CameraCaptureSession s) { toast("Konfigurasi kamera gagal"); }
                     }, camHandler);
         } catch (Exception e) {
             toast("Sesi kamera gagal: " + e.getMessage());
@@ -432,11 +539,13 @@ public class MainActivity extends Activity {
         return best != null ? best : sizes[0];
     }
 
-    // ------------------------------------------------------------------ permintaan kamera
+    // ================================================================== permintaan kamera
+
+    private float focusDiopter() { return focusNorm * maxDiopter; }
 
     private Exp currentExp() {
         Exp e = new Exp();
-        e.manual = manualExposure;
+        e.manual = manualExp;
         e.iso = iso;
         e.exp = expNs;
         e.lock = false;
@@ -445,7 +554,7 @@ public class MainActivity extends Activity {
 
     private void updatePreview() {
         if (busy) return;
-        setRepeating(focusDiopter, currentExp());
+        setRepeating(focusDiopter(), currentExp());
     }
 
     private void setRepeating(float diopter, Exp e) {
@@ -463,7 +572,11 @@ public class MainActivity extends Activity {
 
     private void applyCommon(CaptureRequest.Builder b, float diopter, Exp e) {
         b.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
-        if (maxDiopter > 0) {
+        if (afMode) {
+            b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO);
+            MeteringRectangle[] r = afRegions;
+            if (r != null && maxAfRegions > 0) b.set(CaptureRequest.CONTROL_AF_REGIONS, r);
+        } else if (maxDiopter > 0) {
             b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF);
             b.set(CaptureRequest.LENS_FOCUS_DISTANCE, diopter);
         }
@@ -478,7 +591,7 @@ public class MainActivity extends Activity {
             b.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evIndex);
             b.set(CaptureRequest.CONTROL_AE_LOCK, e.lock);
         }
-        b.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO);
+        b.set(CaptureRequest.CONTROL_AWB_MODE, wbModes[Math.min(wbIdx, wbModes.length - 1)]);
         b.set(CaptureRequest.CONTROL_AWB_LOCK, e.lock);
         b.set(CaptureRequest.FLASH_MODE, torch ? CameraMetadata.FLASH_MODE_TORCH : CameraMetadata.FLASH_MODE_OFF);
     }
@@ -490,18 +603,29 @@ public class MainActivity extends Activity {
             lastExp = res.get(CaptureResult.SENSOR_EXPOSURE_TIME);
             lastFocus = res.get(CaptureResult.LENS_FOCUS_DISTANCE);
             lastLensState = res.get(CaptureResult.LENS_STATE);
+            lastAfState = res.get(CaptureResult.CONTROL_AF_STATE);
             String phys = res.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
             if (phys != null && !phys.equals(activePhys)) {
                 activePhys = phys;
                 onPhysChanged(phys);
             }
-            CountDownLatch l = focusLatch;
+            CountDownLatch fl = focusLatch;
             Float lf = lastFocus;
-            if (l != null && lf != null) {
+            if (fl != null && lf != null) {
                 float tol = Math.max(0.02f, Math.abs(waitTarget) * 0.03f);
                 Integer ls = lastLensState;
                 boolean still = ls == null || ls == CameraMetadata.LENS_STATE_STATIONARY;
-                if (Math.abs(lf - waitTarget) <= tol && still) l.countDown();
+                if (Math.abs(lf - waitTarget) <= tol && still) {
+                    if (++matchCount >= matchNeed) fl.countDown();
+                } else {
+                    matchCount = 0;
+                }
+            }
+            CountDownLatch al = afLatch;
+            Integer as = lastAfState;
+            if (al != null && as != null && (as == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED
+                    || as == CameraMetadata.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED)) {
+                al.countDown();
             }
             long now = SystemClock.uptimeMillis();
             if (now - lastStatusMs > 300 && !busy) {
@@ -517,23 +641,397 @@ public class MainActivity extends Activity {
             if (busy) return;
             if (mf > 0 && Math.abs(mf - maxDiopter) > 1e-3) {
                 maxDiopter = mf;
-                focusDiopter = maxDiopter * focusProgress / 1000f;
-                updateFocusLabel();
+                updateDialLabel();
+                updateRangeLabel();
                 updatePreview();
             }
             refreshStatus();
         });
     }
 
-    // ------------------------------------------------------------------ focus peaking
+    // ================================================================== fokus otomatis sekali (ketuk)
+
+    private MeteringRectangle[] regionFor(float vx, float vy) {
+        if (activeArray == null || vx < 0 || texture.getWidth() == 0) return null;
+        float u = vx / texture.getWidth(), v = vy / texture.getHeight();
+        float sx, sy;
+        if (sensorOrientation == 90) { sx = v; sy = 1 - u; }
+        else if (sensorOrientation == 270) { sx = 1 - v; sy = u; }
+        else if (sensorOrientation == 180) { sx = 1 - u; sy = 1 - v; }
+        else { sx = u; sy = v; }
+        int w = activeArray.width(), h = activeArray.height();
+        int half = (int) (Math.min(w, h) * 0.06f);
+        int cx = activeArray.left + (int) (sx * w), cy = activeArray.top + (int) (sy * h);
+        int l = Math.max(activeArray.left, cx - half), t = Math.max(activeArray.top, cy - half);
+        int r = Math.min(activeArray.right - 1, cx + half), btm = Math.min(activeArray.bottom - 1, cy + half);
+        if (r <= l || btm <= t) return null;
+        return new MeteringRectangle[]{new MeteringRectangle(l, t, r - l, btm - t, MeteringRectangle.METERING_WEIGHT_MAX - 1)};
+    }
+
+    private void startAf(float vx, float vy) {
+        if (busy || maxDiopter <= 0) return;
+        busy = true;
+        if (vx >= 0) overlay.showReticle(vx, vy, Color.WHITE);
+        final MeteringRectangle[] reg = regionFor(vx, vy);
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                afRegions = reg;
+                afMode = true;
+                Exp e = currentExp();
+                CountDownLatch l = new CountDownLatch(1);
+                synchronized (reqLock) {
+                    if (session == null || device == null) throw new IllegalStateException("kamera belum siap");
+                    CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                    b.addTarget(previewSurface);
+                    b.addTarget(yuvReader.getSurface());
+                    applyCommon(b, focusDiopter(), e);
+                    session.setRepeatingRequest(b.build(), previewCb, camHandler);
+                    b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_START);
+                    afLatch = l;
+                    session.capture(b.build(), previewCb, camHandler);
+                }
+                l.await(3, TimeUnit.SECONDS);
+                Thread.sleep(80);
+                Integer as = lastAfState;
+                ok = as != null && as == CameraMetadata.CONTROL_AF_STATE_FOCUSED_LOCKED;
+                Float f = lastFocus;
+                if (f != null && maxDiopter > 0) focusNorm = Math.max(0f, Math.min(1f, f / maxDiopter));
+                synchronized (reqLock) {
+                    if (session != null && device != null) {
+                        CaptureRequest.Builder b = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+                        b.addTarget(previewSurface);
+                        b.addTarget(yuvReader.getSurface());
+                        applyCommon(b, focusDiopter(), e);
+                        b.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL);
+                        session.capture(b.build(), null, camHandler);
+                    }
+                }
+            } catch (Exception ex) {
+                toast("Fokus otomatis gagal: " + ex.getMessage());
+            } finally {
+                afLatch = null;
+                afMode = false;
+                afRegions = null;
+                busy = false;
+                updatePreview();
+                final boolean good = ok;
+                runOnUiThread(() -> {
+                    if (vx >= 0) overlay.showReticle(vx, vy, good ? Color.parseColor("#3DFF6A") : Color.parseColor("#FF5A5A"));
+                    ui.postDelayed(overlay::hideReticle, 1200);
+                    rangeBar.setCurrent(focusNorm);
+                    if (selected == P_MF) syncDial();
+                    updateDialLabel();
+                    refreshChips();
+                });
+            }
+        }).start();
+    }
+
+    // ================================================================== kontrol ISO/SS/EV/MF/WB
+
+    private double expLo() { return Math.max(expRange.getLower(), 125_000L); }       // 1/8000 s
+    private double expHi() { return Math.min(expRange.getUpper(), 1_000_000_000L); } // 1 s
+
+    private void selectParam(int p) {
+        if ((p == P_ISO || p == P_SS) && !manualSensor) { toast("Kamera ini tidak mendukung ISO/shutter manual."); return; }
+        if (p == P_MF && maxDiopter <= 0) { toast("Lensa ini fokusnya tetap."); return; }
+        selected = p;
+        for (int i = 0; i < chips.length; i++) {
+            chips[i].setBackgroundResource(i == p ? R.drawable.chip_sel : R.drawable.chip_bg);
+        }
+        btnAuto.setText(p == P_MF ? "AF" : p == P_EV ? "0" : "Auto");
+        syncDial();
+        updateDialLabel();
+    }
+
+    /** Posisi dial mengikuti nilai saat ini. */
+    private void syncDial() {
+        int p = 0;
+        switch (selected) {
+            case P_ISO:
+                if (isoRange != null) {
+                    int cur = manualExp ? iso : (lastIso != null ? lastIso : iso);
+                    double lo = isoRange.getLower(), hi = isoRange.getUpper();
+                    p = (int) Math.round(1000 * Math.log(Math.max(lo, cur) / lo) / Math.log(hi / lo));
+                }
+                break;
+            case P_SS:
+                if (expRange != null) {
+                    long cur = manualExp ? expNs : (lastExp != null ? lastExp : expNs);
+                    double lo = expLo(), hi = expHi();
+                    p = (int) Math.round(1000 * Math.log(Math.max(lo, Math.min(hi, cur)) / lo) / Math.log(hi / lo));
+                }
+                break;
+            case P_EV:
+                if (evRange != null && evRange.getUpper() > evRange.getLower()) {
+                    p = (evIndex - evRange.getLower()) * 1000 / (evRange.getUpper() - evRange.getLower());
+                }
+                break;
+            case P_MF:
+                p = Math.round(focusNorm * 1000);
+                break;
+            case P_WB:
+                p = wbModes.length > 1 ? wbIdx * 1000 / (wbModes.length - 1) : 0;
+                break;
+        }
+        sbDial.setProgress(Math.max(0, Math.min(1000, p)));
+    }
+
+    private void freezeExposureIfNeeded() {
+        if (manualExp) return;
+        if (lastIso != null && isoRange != null) iso = isoRange.clamp(lastIso);
+        if (lastExp != null && expRange != null) expNs = (long) Math.max(expLo(), Math.min(expHi(), lastExp));
+        manualExp = true;
+    }
+
+    private void onDial(int p) {
+        switch (selected) {
+            case P_ISO: {
+                if (isoRange == null) return;
+                freezeExposureIfNeeded();
+                double lo = isoRange.getLower(), hi = isoRange.getUpper();
+                iso = (int) Math.round(lo * Math.pow(hi / lo, p / 1000.0));
+                break;
+            }
+            case P_SS: {
+                if (expRange == null) return;
+                freezeExposureIfNeeded();
+                double lo = expLo(), hi = expHi();
+                expNs = Math.round(lo * Math.pow(hi / lo, p / 1000.0));
+                break;
+            }
+            case P_EV:
+                if (evRange == null) return;
+                evIndex = evRange.getLower() + Math.round(p * (evRange.getUpper() - evRange.getLower()) / 1000f);
+                if (manualExp) toast("EV hanya berlaku saat ISO & SS Auto.");
+                break;
+            case P_MF:
+                setFocusNorm(p / 1000f, false);
+                return;
+            case P_WB:
+                wbIdx = Math.round(p * (wbModes.length - 1) / 1000f);
+                break;
+        }
+        updateDialLabel();
+        refreshChips();
+        updatePreview();
+    }
+
+    private void setFocusNorm(float v, boolean moveDial) {
+        focusNorm = Math.max(0f, Math.min(1f, v));
+        rangeBar.setCurrent(focusNorm);
+        if (moveDial && selected == P_MF) sbDial.setProgress(Math.round(focusNorm * 1000));
+        updateDialLabel();
+        refreshChips();
+        updatePreview();
+    }
+
+    private void onAutoButton() {
+        switch (selected) {
+            case P_ISO:
+            case P_SS:
+                manualExp = false;
+                break;
+            case P_EV:
+                evIndex = 0;
+                break;
+            case P_MF:
+                startAf(pivotX, pivotY);
+                return;
+            case P_WB:
+                wbIdx = 0;
+                break;
+        }
+        syncDial();
+        updateDialLabel();
+        refreshChips();
+        updatePreview();
+    }
+
+    private void resetAuto() {
+        manualExp = false;
+        evIndex = 0;
+        wbIdx = 0;
+        syncDial();
+        updateDialLabel();
+        refreshChips();
+        updatePreview();
+        toast("Eksposur & white balance kembali Auto");
+    }
+
+    private String evStr() {
+        return (evIndex > 0 ? "+" : "") + evIndex;
+    }
+
+    private void updateDialLabel() {
+        switch (selected) {
+            case P_ISO:
+                tvDial.setText("ISO " + (manualExp ? iso : "Auto (" + (lastIso == null ? "-" : lastIso) + ")"));
+                break;
+            case P_SS:
+                tvDial.setText("Shutter " + (manualExp ? Util.shutter(expNs) : "Auto (" + Util.shutter(lastExp) + ")"));
+                break;
+            case P_EV:
+                tvDial.setText("EV " + evStr() + (manualExp ? "  (nonaktif: eksposur manual)" : ""));
+                break;
+            case P_MF:
+                if (maxDiopter <= 0) { tvDial.setText("MF: lensa fokus tetap"); break; }
+                tvDial.setText(String.format(Locale.US, "MF %.2f · %s%s", focusNorm,
+                        Util.distance(focusDiopter()), uncalibrated ? " (perkiraan)" : ""));
+                break;
+            case P_WB:
+                tvDial.setText("White balance: " + wbLabels[Math.min(wbIdx, wbLabels.length - 1)]);
+                break;
+        }
+    }
+
+    private void refreshChips() {
+        chips[P_ISO].setText("ISO\n" + (manualExp ? String.valueOf(iso) : "A " + (lastIso == null ? "-" : lastIso)));
+        chips[P_SS].setText("SS\n" + (manualExp ? Util.shutter(expNs) : "A " + Util.shutter(lastExp)));
+        chips[P_EV].setText("EV\n" + (manualExp ? "–" : evStr()));
+        chips[P_MF].setText(String.format(Locale.US, "MF\n%.2f", focusNorm));
+        chips[P_WB].setText("WB\n" + (wbIdx == 0 ? "A" : wbLabels[Math.min(wbIdx, wbLabels.length - 1)]));
+    }
+
+    private void refreshToggles() {
+        TextView[] t = {tgPeak, tgZebra, tgHisto, tgGrid, tgLevel};
+        boolean[] on = {peaking, zebra, histogram, grid, level};
+        for (int i = 0; i < t.length; i++) {
+            t[i].setTextColor(on[i] ? Color.parseColor("#FFC94D") : Color.parseColor("#7A7F89"));
+            t[i].setBackgroundResource(on[i] ? R.drawable.chip_sel : R.drawable.chip_bg);
+        }
+        peakView.setVisibility(peaking || zebra ? View.VISIBLE : View.INVISIBLE);
+        histo.setVisibility(histogram ? View.VISIBLE : View.GONE);
+    }
+
+    private void setFrames(int n) {
+        frameCount = Math.max(3, Math.min(100, n));
+        Prefs.set(this, Prefs.FRAMES, frameCount);
+        tvCount.setText("Jumlah foto: " + frameCount);
+        sbFrames.setProgress(frameCount - 3);
+        updateRangeLabel();
+    }
+
+    private void updateRangeLabel() {
+        float near = rangeBar.getNear(), far = rangeBar.getFar();
+        tvRange.setText(String.format(Locale.US, "Rentang fokus  D %.2f (%s)  →  J %.2f (%s)",
+                near, Util.distance(near * maxDiopter), far, Util.distance(far * maxDiopter)));
+        float a = Util.mm(near * maxDiopter), b = Util.mm(far * maxDiopter);
+        String s;
+        if (maxDiopter <= 0) s = "";
+        else if (Math.abs(near - far) < 1e-3) s = "Titik D dan J masih sama.";
+        else if (a < 0 || b < 0) s = "Salah satu titik di tak hingga (cocok untuk lanskap).";
+        else {
+            float depth = Math.abs(b - a);
+            float step = depth / (frameCount - 1);
+            s = String.format(Locale.US, "Kedalaman ≈ %s · langkah ≈ %s per foto%s",
+                    fmtMm(depth), fmtMm(step), uncalibrated ? " (perkiraan)" : "");
+        }
+        tvStep.setText(s);
+    }
+
+    private static String fmtMm(float mm) {
+        if (mm >= 100) return String.format(Locale.US, "%.1f cm", mm / 10f);
+        if (mm >= 10) return String.format(Locale.US, "%.0f mm", mm);
+        return String.format(Locale.US, "%.2f mm", mm);
+    }
+
+    private void refreshStatus() {
+        String phys = activePhys != null ? " · lensa " + activePhys : "";
+        tvStatus.setText(String.format(Locale.US, "MANUAL %.1fx · kamera %s%s · %s", zoomRatio, cameraId, phys,
+                manualExp ? "M" : "A"));
+        refreshChips();
+        if (selected == P_ISO || selected == P_SS) updateDialLabel();
+    }
+
+    private void setupControlsForCamera() {
+        zoomRow.removeAllViews();
+        if (zoomRange != null) {
+            for (float z : ZOOMS) {
+                if (!zoomRange.contains(z)) continue;
+                Button b = new Button(this, null, 0, R.style.Btn);
+                b.setText((z < 1 ? String.format(Locale.US, "%.1f", z) : String.valueOf((int) z)) + "x");
+                b.setTag(z);
+                b.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                b.setOnClickListener(v -> {
+                    if (busy) return;
+                    zoomRatio = (Float) v.getTag();
+                    highlightZoom();
+                    updatePreview();
+                });
+                zoomRow.addView(b);
+            }
+            highlightZoom();
+        }
+        if (evRange != null) evIndex = Math.max(evRange.getLower(), Math.min(evRange.getUpper(), evIndex));
+        if (selected == P_MF && maxDiopter <= 0) selected = P_EV;
+        selectParam(selected);
+        rangeBar.setEnabled(maxDiopter > 0);
+        rangeBar.setCurrent(focusNorm);
+        updateRangeLabel();
+        refreshChips();
+    }
+
+    private void highlightZoom() {
+        for (int i = 0; i < zoomRow.getChildCount(); i++) {
+            View v = zoomRow.getChildAt(i);
+            boolean on = v.getTag() instanceof Float && Math.abs((Float) v.getTag() - zoomRatio) < 0.01f;
+            ((Button) v).setTextColor(on ? Color.parseColor("#FFC94D") : Color.WHITE);
+        }
+    }
+
+    private void setControlsEnabled(boolean en) {
+        int[] ids = {R.id.btnNear, R.id.btnFar, R.id.btnMinus, R.id.btnPlus, R.id.btnPhoto, R.id.btnStack,
+                R.id.btnMore, R.id.btnAuto};
+        for (int id : ids) findViewById(id).setEnabled(en);
+        sbDial.setEnabled(en);
+        sbFrames.setEnabled(en);
+        rangeBar.setEnabled(en && maxDiopter > 0);
+        for (TextView c : chips) c.setEnabled(en);
+        for (int i = 0; i < zoomRow.getChildCount(); i++) zoomRow.getChildAt(i).setEnabled(en);
+    }
+
+    // ================================================================== lupa
+
+    private void setLoupe(boolean on) {
+        loupe = on;
+        float k = on ? 4f : 1f;
+        float px = pivotX >= 0 ? pivotX : texture.getWidth() / 2f;
+        float py = pivotY >= 0 ? pivotY : texture.getHeight() / 2f;
+        for (View v : new View[]{texture, peakView}) {
+            v.setPivotX(px);
+            v.setPivotY(py);
+            v.setScaleX(k);
+            v.setScaleY(k);
+        }
+        tvLoupe.setVisibility(on ? View.VISIBLE : View.GONE);
+    }
+
+    private void autoLoupeStart() {
+        ui.removeCallbacks(autoLoupeOff);
+        if (!Prefs.autoLoupe(this) || loupe) return;
+        autoLoupeOn = true;
+        setLoupe(true);
+    }
+
+    private void autoLoupeStop() {
+        if (autoLoupeOn) {
+            ui.removeCallbacks(autoLoupeOff);
+            ui.postDelayed(autoLoupeOff, 1200);
+        }
+    }
+
+    // ================================================================== analisis pratinjau: peaking, zebra, histogram
 
     private void onYuv(ImageReader r) {
         Image img = r.acquireLatestImage();
         if (img == null) return;
         try {
             long now = SystemClock.uptimeMillis();
-            if (!peaking || now - lastPeakMs < 90) return;
-            lastPeakMs = now;
+            boolean pk = peaking, zb = zebra, hs = histogram;
+            if (!(pk || zb || hs) || now - lastAnaMs < 90) return;
+            lastAnaMs = now;
             int w = img.getWidth(), h = img.getHeight();
             Image.Plane p = img.getPlanes()[0];
             ByteBuffer buf = p.getBuffer();
@@ -541,36 +1039,71 @@ public class MainActivity extends Activity {
             if (yBytes == null || yBytes.length != rs * h) yBytes = new byte[rs * h];
             buf.rewind();
             buf.get(yBytes, 0, Math.min(buf.remaining(), yBytes.length));
-
             Mat full = new Mat(h, rs, CvType.CV_8UC1);
             full.put(0, 0, yBytes);
             Mat y = full.submat(0, h, 0, w);
-            Mat gx = new Mat(), gy = new Mat(), mag = new Mat();
-            Imgproc.Sobel(y, gx, CvType.CV_16S, 1, 0);
-            Imgproc.Sobel(y, gy, CvType.CV_16S, 0, 1);
-            Core.convertScaleAbs(gx, gx);
-            Core.convertScaleAbs(gy, gy);
-            Core.addWeighted(gx, 0.5, gy, 0.5, 0, mag);
-            Core.MinMaxLocResult mm = Core.minMaxLoc(mag);
-            double thr = Math.max(40, mm.maxVal * 0.45);
-            Mat mask = new Mat();
-            Imgproc.threshold(mag, mask, thr, 255, Imgproc.THRESH_BINARY);
-            Imgproc.dilate(mask, mask, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, new org.opencv.core.Size(3, 3)));
 
-            Mat rot = new Mat();
-            if (sensorOrientation == 90) Core.rotate(mask, rot, Core.ROTATE_90_CLOCKWISE);
-            else if (sensorOrientation == 270) Core.rotate(mask, rot, Core.ROTATE_90_COUNTERCLOCKWISE);
-            else if (sensorOrientation == 180) Core.rotate(mask, rot, Core.ROTATE_180);
-            else mask.copyTo(rot);
+            if (hs) {
+                Mat hist = new Mat();
+                Imgproc.calcHist(Collections.singletonList(y), new MatOfInt(0), new Mat(), hist,
+                        new MatOfInt(64), new MatOfFloat(0f, 256f));
+                float[] bins = new float[64];
+                hist.get(0, 0, bins);
+                hist.release();
+                runOnUiThread(() -> histo.setBins(bins));
+            }
 
-            Mat rgba = new Mat(rot.size(), CvType.CV_8UC4, new Scalar(0, 0, 0, 0));
-            rgba.setTo(new Scalar(40, 255, 70, 255), rot);
-            Bitmap bmp = peakBitmap(rgba.cols(), rgba.rows());
-            Utils.matToBitmap(rgba, bmp);
-            runOnUiThread(() -> { if (peaking) peakView.setImageBitmap(bmp); });
-
-            full.release(); y.release(); gx.release(); gy.release(); mag.release();
-            mask.release(); rot.release(); rgba.release();
+            if (pk || zb) {
+                Mat rgba = new Mat(h, w, CvType.CV_8UC4, new Scalar(0, 0, 0, 0));
+                if (pk) {
+                    Mat gx = new Mat(), gy = new Mat(), mag = new Mat();
+                    Imgproc.Sobel(y, gx, CvType.CV_16S, 1, 0);
+                    Imgproc.Sobel(y, gy, CvType.CV_16S, 0, 1);
+                    Core.convertScaleAbs(gx, gx);
+                    Core.convertScaleAbs(gy, gy);
+                    Core.addWeighted(gx, 0.5, gy, 0.5, 0, mag);
+                    Core.MinMaxLocResult mm = Core.minMaxLoc(mag);
+                    int sens = Prefs.peakSens(this);
+                    double rel = sens == 0 ? 0.6 : sens == 2 ? 0.3 : 0.45;
+                    double abs = sens == 0 ? 60 : sens == 2 ? 25 : 40;
+                    Mat mask = new Mat();
+                    Imgproc.threshold(mag, mask, Math.max(abs, mm.maxVal * rel), 255, Imgproc.THRESH_BINARY);
+                    Imgproc.dilate(mask, mask, Imgproc.getStructuringElement(Imgproc.MORPH_ELLIPSE, new org.opencv.core.Size(3, 3)));
+                    rgba.setTo(new Scalar(40, 255, 70, 255), mask);
+                    gx.release(); gy.release(); mag.release(); mask.release();
+                }
+                if (zb) {
+                    if (stripes == null || stripes.rows() != h || stripes.cols() != w) {
+                        if (stripes != null) stripes.release();
+                        stripes = new Mat(h, w, CvType.CV_8UC1);
+                        byte[] sb = new byte[w * h];
+                        for (int yy = 0; yy < h; yy++)
+                            for (int xx = 0; xx < w; xx++)
+                                sb[yy * w + xx] = (byte) (((xx + yy) / 5) % 2 == 0 ? 255 : 0);
+                        stripes.put(0, 0, sb);
+                    }
+                    Mat over = new Mat(), under = new Mat();
+                    Imgproc.threshold(y, over, 249, 255, Imgproc.THRESH_BINARY);
+                    Imgproc.threshold(y, under, 6, 255, Imgproc.THRESH_BINARY_INV);
+                    Core.bitwise_and(over, stripes, over);
+                    Core.bitwise_and(under, stripes, under);
+                    rgba.setTo(new Scalar(255, 50, 50, 255), over);
+                    rgba.setTo(new Scalar(50, 120, 255, 255), under);
+                    over.release(); under.release();
+                }
+                Mat rot = new Mat();
+                if (sensorOrientation == 90) Core.rotate(rgba, rot, Core.ROTATE_90_CLOCKWISE);
+                else if (sensorOrientation == 270) Core.rotate(rgba, rot, Core.ROTATE_90_COUNTERCLOCKWISE);
+                else if (sensorOrientation == 180) Core.rotate(rgba, rot, Core.ROTATE_180);
+                else rgba.copyTo(rot);
+                rgba.release();
+                Bitmap bmp = peakBitmap(rot.cols(), rot.rows());
+                Utils.matToBitmap(rot, bmp);
+                rot.release();
+                runOnUiThread(() -> peakView.setImageBitmap(bmp));
+            }
+            full.release();
+            y.release();
         } catch (Throwable ignored) {
         } finally {
             img.close();
@@ -587,7 +1120,12 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    // ------------------------------------------------------------------ memotret
+    // ================================================================== memotret
+
+    /** Putaran foto agar tegak sesuai posisi HP saat memotret (tegak atau miring). */
+    private int jpegRotation() {
+        return (sensorOrientation + deviceDeg) % 360;
+    }
 
     private void onJpeg(ImageReader r) {
         Image img = r.acquireNextImage();
@@ -632,21 +1170,36 @@ public class MainActivity extends Activity {
         return done && lastSaveOk;
     }
 
+    /** Hitung mundur timer (dijalankan di thread pekerja). */
+    private void countdown() throws InterruptedException {
+        int t = Prefs.TIMER_V[Math.max(0, Math.min(Prefs.TIMER_V.length - 1, Prefs.timerIdx(this)))];
+        for (int s = t; s > 0; s--) {
+            final String txt = String.valueOf(s);
+            runOnUiThread(() -> overlay.setCountdown(txt));
+            Thread.sleep(1000);
+        }
+        runOnUiThread(() -> overlay.setCountdown(null));
+    }
+
     private void takePhoto() {
         if (busy) return;
         busy = true;
-        final float d = focusDiopter;
+        if (loupe) setLoupe(false);
+        final float d = focusDiopter();
         final Exp e = currentExp();
+        final int rot = jpegRotation();
         new Thread(() -> {
             try {
+                countdown();
                 pendingToGallery = true;
-                boolean ok = captureStill(d, e, sensorOrientation);
+                boolean ok = captureStill(d, e, rot);
                 toast(ok ? "Foto tersimpan di Galeri (Pictures/FokusStack)" : "Foto gagal disimpan");
             } catch (Exception ex) {
                 toast("Foto gagal: " + ex.getMessage());
             } finally {
                 pendingToGallery = false;
                 busy = false;
+                runOnUiThread(() -> overlay.setCountdown(null));
             }
         }).start();
     }
@@ -654,11 +1207,12 @@ public class MainActivity extends Activity {
     private void startStack() {
         if (busy) return;
         if (maxDiopter <= 0) { toast("Lensa ini fokusnya tetap, tidak bisa focus stacking."); return; }
-        if (nearD == null || farD == null) { toast("Tentukan titik DEKAT dan titik JAUH dulu."); return; }
-        if (Math.abs(nearD - farD) < 1e-4) { toast("Titik DEKAT dan JAUH masih sama."); return; }
+        if (Math.abs(rangeBar.getNear() - rangeBar.getFar()) < 1e-3) { toast("Titik D dan J masih sama."); return; }
         busy = true;
         setControlsEnabled(false);
-        if (loupe) toggleLoupe(0, 0);
+        ui.removeCallbacks(autoLoupeOff);
+        autoLoupeOn = false;
+        if (loupe) setLoupe(false);
         thumbRow.removeAllViews();
         thumbScroll.setVisibility(View.VISIBLE);
         new Thread(this::runStack).start();
@@ -666,10 +1220,14 @@ public class MainActivity extends Activity {
 
     private void runStack() {
         final int n = frameCount;
-        final float a = nearD, z = farD;
+        final float a = rangeBar.getNear() * maxDiopter, z = rangeBar.getFar() * maxDiopter;
+        final int rot = jpegRotation();
+        final int speed = Prefs.speed(this);
+        final long timeout = speed == 0 ? 450 : speed == 2 ? 2500 : 1500;
+        final long settle = speed == 0 ? 0 : speed == 2 ? 250 : 60;
         Exp e = new Exp();
         e.lock = true;
-        if (manualExposure) {
+        if (manualExp) {
             e.manual = true; e.iso = iso; e.exp = expNs;
         } else if (manualSensor && lastIso != null && lastExp != null) {
             // Kunci eksposur dari pratinjau supaya semua foto sama terangnya.
@@ -681,6 +1239,7 @@ public class MainActivity extends Activity {
         ArrayList<String> files = new ArrayList<>();
         String err = null;
         try {
+            countdown();
             setRepeating(a, e);
             Thread.sleep(300);
             for (int i = 0; i < n; i++) {
@@ -688,18 +1247,20 @@ public class MainActivity extends Activity {
                 final int k = i;
                 runOnUiThread(() -> tvStatus.setText("Memotret " + (k + 1) + "/" + n + " · jangan sentuh HP"));
                 waitTarget = d;
+                matchCount = 0;
+                matchNeed = speed == 2 ? 3 : 1;
                 CountDownLatch fl = new CountDownLatch(1);
                 focusLatch = fl;
                 setRepeating(d, e);
-                fl.await(1500, TimeUnit.MILLISECONDS);
+                fl.await(timeout, TimeUnit.MILLISECONDS);
                 focusLatch = null;
-                Thread.sleep(60);
-                File f = new File(dir, String.format(Locale.US, "f%02d.jpg", i));
+                if (settle > 0) Thread.sleep(settle);
+                File f = new File(dir, String.format(Locale.US, "f%03d.jpg", i));
                 pendingToGallery = false;
                 pendingFile = f;
                 if (!captureStill(d, e, 0)) throw new IOException("foto ke-" + (i + 1) + " gagal diambil");
                 files.add(f.getAbsolutePath());
-                addThumb(f, i + 1, n);
+                addThumb(f, rot);
             }
         } catch (Exception ex) {
             err = ex.getMessage();
@@ -710,13 +1271,14 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 setControlsEnabled(true);
                 thumbScroll.setVisibility(View.GONE);
+                overlay.setCountdown(null);
             });
             updatePreview();
         }
         if (err == null) {
             Intent it = new Intent(this, StackActivity.class);
             it.putStringArrayListExtra("files", files);
-            it.putExtra("rotation", sensorOrientation);
+            it.putExtra("rotation", rot);
             it.putExtra("dir", dir.getAbsolutePath());
             startActivity(it);
         } else {
@@ -725,149 +1287,25 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ------------------------------------------------------------------ kontrol
-
-    private void setupControlsForCamera() {
-        zoomRow.removeAllViews();
-        if (zoomRange != null) {
-            List<Float> zs = new ArrayList<>();
-            for (float z : ZOOMS) if (zoomRange.contains(z)) zs.add(z);
-            for (float z : zs) {
-                Button b = new Button(this, null, 0, R.style.Btn);
-                String label = (z < 1 ? String.format(Locale.US, "%.1f", z) : String.valueOf((int) z)) + "x";
-                b.setText(label);
-                b.setTag(z);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-                b.setLayoutParams(lp);
-                b.setOnClickListener(v -> {
-                    if (busy) return;
-                    zoomRatio = (Float) v.getTag();
-                    nearD = null; farD = null;
-                    updateRangeLabel();
-                    highlightZoom();
-                    updatePreview();
-                });
-                zoomRow.addView(b);
-            }
-            highlightZoom();
-        }
-        sbFocus.setEnabled(maxDiopter > 0);
-        sbFocus.setProgress(focusProgress);
-        focusDiopter = maxDiopter * focusProgress / 1000f;
-        updateFocusLabel();
-        nearD = null; farD = null;
-        updateRangeLabel();
-
-        if (evRange != null) {
-            sbEv.setMax(evRange.getUpper() - evRange.getLower());
-            evIndex = Math.max(evRange.getLower(), Math.min(evRange.getUpper(), evIndex));
-            sbEv.setProgress(evIndex - evRange.getLower());
-            tvEv.setText("EV " + (evIndex > 0 ? "+" : "") + evIndex);
-        }
-        if (!manualSensor && manualExposure) {
-            manualExposure = false;
-            applyExposureUi();
-        }
-    }
-
-    private void highlightZoom() {
-        for (int i = 0; i < zoomRow.getChildCount(); i++) {
-            View v = zoomRow.getChildAt(i);
-            boolean on = v.getTag() instanceof Float && Math.abs((Float) v.getTag() - zoomRatio) < 0.01f;
-            ((Button) v).setTextColor(on ? Color.parseColor("#FFC94D") : Color.WHITE);
-        }
-    }
-
-    private void setControlsEnabled(boolean en) {
-        int[] ids = {R.id.btnNear, R.id.btnFar, R.id.btnMinus, R.id.btnPlus, R.id.btnExpMode, R.id.btnCam,
-                R.id.btnPhoto, R.id.btnStack, R.id.btnInfo};
-        for (int id : ids) findViewById(id).setEnabled(en);
-        sbFocus.setEnabled(en && maxDiopter > 0);
-        sbEv.setEnabled(en);
-        sbIso.setEnabled(en);
-        sbShutter.setEnabled(en);
-        for (int i = 0; i < zoomRow.getChildCount(); i++) zoomRow.getChildAt(i).setEnabled(en);
-    }
-
-    private double expLo() { return Math.max(expRange.getLower(), 125_000L); }          // 1/8000 s
-    private double expHi() { return Math.min(expRange.getUpper(), 1_000_000_000L); }    // 1 s
-
-    private void toggleExposure() {
-        if (!manualExposure && !manualSensor) { toast("Kamera ini tidak mendukung eksposur manual."); return; }
-        manualExposure = !manualExposure;
-        if (manualExposure) {
-            if (lastIso != null && isoRange != null) iso = isoRange.clamp(lastIso);
-            if (lastExp != null && expRange != null) expNs = (long) Math.max(expLo(), Math.min(expHi(), lastExp));
-            if (isoRange != null) {
-                double lo = isoRange.getLower(), hi = isoRange.getUpper();
-                sbIso.setProgress((int) Math.round(1000 * Math.log(iso / lo) / Math.log(hi / lo)));
-            }
-            if (expRange != null) {
-                double lo = expLo(), hi = expHi();
-                sbShutter.setProgress((int) Math.round(1000 * Math.log(expNs / lo) / Math.log(hi / lo)));
-            }
-            tvIso.setText("ISO " + iso);
-            tvShutter.setText("Shutter " + Util.shutter(expNs));
-        }
-        applyExposureUi();
-        updatePreview();
-    }
-
-    private void applyExposureUi() {
-        btnExpMode.setText(manualExposure ? "Eksposur: Manual" : "Eksposur: Auto");
-        autoGroup.setVisibility(manualExposure ? View.GONE : View.VISIBLE);
-        manualGroup.setVisibility(manualExposure ? View.VISIBLE : View.GONE);
-    }
-
-    private void updateFocusLabel() {
-        if (maxDiopter <= 0) {
-            tvFocus.setText("Fokus: lensa ini fokusnya tetap");
-            return;
-        }
-        tvFocus.setText(String.format(Locale.US, "Fokus: %s%s   ·   MF %.2f",
-                Util.distance(focusDiopter), uncalibrated ? " (perkiraan)" : "", mf(focusDiopter)));
-    }
-
-    private void updateRangeLabel() {
-        tvRange.setText("Dekat: " + (nearD == null ? "-" : Util.distance(nearD) + String.format(Locale.US, " (MF %.2f)", mf(nearD)))
-                + "   |   Jauh: " + (farD == null ? "-" : Util.distance(farD) + String.format(Locale.US, " (MF %.2f)", mf(farD))));
-    }
-
-    /** Posisi fokus 0.00 (tak hingga) sampai 1.00 (paling dekat), seperti skala MF di Reeflex. */
-    private float mf(float diopter) {
-        return maxDiopter > 0 ? diopter / maxDiopter : 0f;
-    }
-
-    private void toggleLoupe(float x, float y) {
-        loupe = !loupe;
-        float k = loupe ? 4f : 1f;
-        for (View v : new View[]{texture, peakView}) {
-            v.setPivotX(x);
-            v.setPivotY(y);
-            v.setScaleX(k);
-            v.setScaleY(k);
-        }
-        tvLoupe.setVisibility(loupe ? View.VISIBLE : View.GONE);
-    }
-
-    private void addThumb(File f, int pos, int total) {
+    private void addThumb(File f, int rot) {
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
             o.inSampleSize = 32;
             Bitmap b = BitmapFactory.decodeFile(f.getAbsolutePath(), o);
             if (b == null) return;
-            if (sensorOrientation != 0) {
+            if (rot != 0) {
                 Matrix rm = new Matrix();
-                rm.postRotate(sensorOrientation);
+                rm.postRotate(rot);
                 b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), rm, true);
             }
             final Bitmap bm = b;
             runOnUiThread(() -> {
                 ImageView iv = new ImageView(this);
-                int hPx = (int) (56 * getResources().getDisplayMetrics().density);
+                float dn = getResources().getDisplayMetrics().density;
+                int hPx = (int) (56 * dn);
                 int wPx = hPx * bm.getWidth() / Math.max(1, bm.getHeight());
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(wPx, hPx);
-                lp.setMarginEnd((int) (3 * getResources().getDisplayMetrics().density));
+                lp.setMarginEnd((int) (3 * dn));
                 iv.setLayoutParams(lp);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 iv.setImageBitmap(bm);
@@ -877,10 +1315,109 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
-    private void refreshStatus() {
-        String phys = activePhys != null ? " · lensa " + activePhys : "";
-        tvStatus.setText(String.format(Locale.US, "MANUAL %.1fx · kamera %s%s · ISO %s · %s",
-                zoomRatio, cameraId, phys, lastIso == null ? "-" : String.valueOf(lastIso), Util.shutter(lastExp)));
+    // ================================================================== menu ⋯
+
+    private void showMore(View anchorView) {
+        PopupMenu pm = new PopupMenu(this, anchorView);
+        pm.getMenu().add(0, 1, 0, "Stack dari Galeri…");
+        pm.getMenu().add(0, 2, 1, "Pengaturan");
+        pm.getMenu().add(0, 3, 2, torch ? "Matikan senter" : "Nyalakan senter");
+        pm.getMenu().add(0, 4, 3, "Pilih kamera");
+        pm.getMenu().add(0, 5, 4, "Info lensa");
+        pm.setOnMenuItemClickListener(item -> {
+            switch (item.getItemId()) {
+                case 1: pickFromGallery(); return true;
+                case 2: showSettings(); return true;
+                case 3: torch = !torch; updatePreview(); return true;
+                case 4: chooseCamera(); return true;
+                case 5: showInfo(); return true;
+            }
+            return false;
+        });
+        pm.show();
+    }
+
+    private void showSettings() {
+        final String[][] opts = {Prefs.SPEED_L, Prefs.ALIGN_L, Prefs.ANCHOR_L, Prefs.TIMER_L, Prefs.VOLUME_L,
+                Prefs.FORMAT_L, Prefs.YESNO_L, Prefs.YESNO_L, Prefs.PEAK_L};
+        final String[] keys = {Prefs.SPEED, Prefs.ALIGN, Prefs.ANCHOR, Prefs.TIMER, Prefs.VOLUME, Prefs.FORMAT,
+                Prefs.SAVE_BRACKET, Prefs.AUTO_LOUPE, Prefs.PEAK_SENS};
+        final String[] names = {"Kecepatan bracketing", "Penyelarasan", "Anchor", "Timer", "Tombol volume",
+                "Format hasil", "Simpan juga foto mentah", "Lupa otomatis saat geser fokus", "Sensitivitas peaking"};
+        final int[] defs = {1, 1, 0, 0, 0, 0, 0, 1, 1};
+        String[] items = new String[names.length];
+        for (int i = 0; i < names.length; i++) {
+            int v = Math.max(0, Math.min(opts[i].length - 1, Prefs.get(this, keys[i], defs[i])));
+            items[i] = names[i] + ": " + opts[i][v];
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Pengaturan bracketing & stacking")
+                .setItems(items, (d, which) -> {
+                    int cur = Math.max(0, Math.min(opts[which].length - 1, Prefs.get(this, keys[which], defs[which])));
+                    new AlertDialog.Builder(this)
+                            .setTitle(names[which])
+                            .setSingleChoiceItems(opts[which], cur, (d2, v) -> {
+                                Prefs.set(this, keys[which], v);
+                                d2.dismiss();
+                                showSettings();
+                            })
+                            .setNegativeButton("Batal", (d2, v) -> showSettings())
+                            .show();
+                })
+                .setPositiveButton("Selesai", null)
+                .show();
+    }
+
+    private void pickFromGallery() {
+        Intent it = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        it.addCategory(Intent.CATEGORY_OPENABLE);
+        it.setType("image/*");
+        it.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(it, REQ_PICK);
+            toast("Pilih 2 foto atau lebih (urutan mengikuti nama file).");
+        } catch (Exception ex) {
+            toast("Galeri tidak bisa dibuka: " + ex.getMessage());
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK || resultCode != RESULT_OK || data == null) return;
+        final List<Uri> uris = new ArrayList<>();
+        if (data.getClipData() != null) {
+            ClipData cd = data.getClipData();
+            for (int i = 0; i < cd.getItemCount(); i++) uris.add(cd.getItemAt(i).getUri());
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.size() < 2) { toast("Pilih minimal 2 foto."); return; }
+        toast("Menyalin " + uris.size() + " foto…");
+        new Thread(() -> {
+            try {
+                List<String[]> named = new ArrayList<>();
+                for (Uri u : uris) named.add(new String[]{Util.displayName(this, u), u.toString()});
+                Collections.sort(named, (x, y) -> x[0].compareToIgnoreCase(y[0]));
+                File dir = new File(getCacheDir(), "galeri_" + System.currentTimeMillis());
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+                ArrayList<String> files = new ArrayList<>();
+                for (int i = 0; i < named.size(); i++) {
+                    File f = new File(dir, String.format(Locale.US, "g%03d.jpg", i));
+                    Util.copyUri(this, Uri.parse(named.get(i)[1]), f);
+                    files.add(f.getAbsolutePath());
+                }
+                Intent it = new Intent(this, StackActivity.class);
+                it.putStringArrayListExtra("files", files);
+                it.putExtra("rotation", 0);
+                it.putExtra("gallery", true);
+                it.putExtra("dir", dir.getAbsolutePath());
+                runOnUiThread(() -> startActivity(it));
+            } catch (Exception ex) {
+                toast("Gagal menyalin foto: " + ex.getMessage());
+            }
+        }).start();
     }
 
     private void chooseCamera() {
@@ -926,10 +1463,5 @@ public class MainActivity extends Activity {
 
     private void toast(String s) {
         runOnUiThread(() -> Toast.makeText(this, s, Toast.LENGTH_LONG).show());
-    }
-
-    private abstract static class SimpleSeek implements SeekBar.OnSeekBarChangeListener {
-        @Override public void onStartTrackingTouch(SeekBar s) {}
-        @Override public void onStopTrackingTouch(SeekBar s) {}
     }
 }
