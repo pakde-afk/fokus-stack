@@ -79,6 +79,22 @@ public class FocusStacker {
         return col;
     }
 
+    /** Peta ketajaman satu foto: bagian tajam kuning terang, bagian blur ungu gelap. */
+    private static Mat scan(Mat measure) {
+        double s = Math.min(1.0, 1200.0 / Math.max(measure.cols(), measure.rows()));
+        Mat small = new Mat();
+        Imgproc.resize(measure, small, new Size(), s, s, Imgproc.INTER_AREA);
+        Core.MinMaxLocResult mm = Core.minMaxLoc(small);
+        double top = Math.max(1e-3, mm.maxVal * 0.6);
+        Mat u8 = new Mat();
+        small.convertTo(u8, CvType.CV_8U, 255.0 / top, 0);
+        small.release();
+        Mat col = new Mat();
+        Imgproc.applyColorMap(u8, col, Imgproc.COLORMAP_PLASMA);
+        u8.release();
+        return col;
+    }
+
     private void checkCancel() {
         if (cancelled) throw new RuntimeException("dibatalkan");
     }
@@ -152,6 +168,9 @@ public class FocusStacker {
             gray.release();
             Mat m = measure(ag, sigma);
             ag.release();
+            Mat sc = scan(m);
+            l.heatmap(sc);
+            sc.release();
             if (best == null) {
                 best = m;
                 indexMap = Mat.zeros(size, CvType.CV_8U);
@@ -162,11 +181,6 @@ public class FocusStacker {
                 indexMap.setTo(new Scalar(i), mask);
                 mask.release();
                 m.release();
-            }
-            if (i % 2 == 1 || i == n - 1) {
-                Mat h = heat(indexMap, n);
-                l.heatmap(h);
-                h.release();
             }
         }
         if (prevSmall != null) prevSmall.release();

@@ -9,6 +9,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.graphics.Color;
 import android.graphics.ImageFormat;
 import android.graphics.SurfaceTexture;
@@ -30,11 +32,13 @@ import android.os.SystemClock;
 import android.util.Range;
 import android.util.Size;
 import android.util.TypedValue;
+import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -82,6 +86,10 @@ public class MainActivity extends Activity {
     // Tampilan
     private AutoFitTextureView texture;
     private ImageView peakView;
+    private TextView tvLoupe;
+    private HorizontalScrollView thumbScroll;
+    private LinearLayout thumbRow;
+    private boolean loupe = false;
     private TextView tvStatus, tvFocus, tvRange, tvCount, tvEv, tvIso, tvShutter;
     private SeekBar sbFocus, sbEv, sbIso, sbShutter;
     private LinearLayout zoomRow, autoGroup, manualGroup;
@@ -164,6 +172,14 @@ public class MainActivity extends Activity {
         btnExpMode = findViewById(R.id.btnExpMode);
         btnTorch = findViewById(R.id.btnTorch);
         btnPeak = findViewById(R.id.btnPeak);
+        tvLoupe = findViewById(R.id.tvLoupe);
+        thumbScroll = findViewById(R.id.thumbScroll);
+        thumbRow = findViewById(R.id.thumbRow);
+
+        texture.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_UP) toggleLoupe(ev.getX(), ev.getY());
+            return true;
+        });
 
         texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override public void onSurfaceTextureAvailable(SurfaceTexture s, int w, int h) { openCamera(); }
@@ -642,6 +658,9 @@ public class MainActivity extends Activity {
         if (Math.abs(nearD - farD) < 1e-4) { toast("Titik DEKAT dan JAUH masih sama."); return; }
         busy = true;
         setControlsEnabled(false);
+        if (loupe) toggleLoupe(0, 0);
+        thumbRow.removeAllViews();
+        thumbScroll.setVisibility(View.VISIBLE);
         new Thread(this::runStack).start();
     }
 
@@ -680,6 +699,7 @@ public class MainActivity extends Activity {
                 pendingFile = f;
                 if (!captureStill(d, e, 0)) throw new IOException("foto ke-" + (i + 1) + " gagal diambil");
                 files.add(f.getAbsolutePath());
+                addThumb(f, i + 1, n);
             }
         } catch (Exception ex) {
             err = ex.getMessage();
@@ -687,7 +707,10 @@ public class MainActivity extends Activity {
             pendingFile = null;
             focusLatch = null;
             busy = false;
-            runOnUiThread(() -> setControlsEnabled(true));
+            runOnUiThread(() -> {
+                setControlsEnabled(true);
+                thumbScroll.setVisibility(View.GONE);
+            });
             updatePreview();
         }
         if (err == null) {
@@ -801,13 +824,57 @@ public class MainActivity extends Activity {
             tvFocus.setText("Fokus: lensa ini fokusnya tetap");
             return;
         }
-        tvFocus.setText(String.format(Locale.US, "Fokus: %s%s   (MF %.2f)",
-                Util.distance(focusDiopter), uncalibrated ? " (perkiraan)" : "", focusDiopter));
+        tvFocus.setText(String.format(Locale.US, "Fokus: %s%s   ·   MF %.2f",
+                Util.distance(focusDiopter), uncalibrated ? " (perkiraan)" : "", mf(focusDiopter)));
     }
 
     private void updateRangeLabel() {
-        tvRange.setText("Dekat: " + (nearD == null ? "-" : Util.distance(nearD))
-                + "   |   Jauh: " + (farD == null ? "-" : Util.distance(farD)));
+        tvRange.setText("Dekat: " + (nearD == null ? "-" : Util.distance(nearD) + String.format(Locale.US, " (MF %.2f)", mf(nearD)))
+                + "   |   Jauh: " + (farD == null ? "-" : Util.distance(farD) + String.format(Locale.US, " (MF %.2f)", mf(farD))));
+    }
+
+    /** Posisi fokus 0.00 (tak hingga) sampai 1.00 (paling dekat), seperti skala MF di Reeflex. */
+    private float mf(float diopter) {
+        return maxDiopter > 0 ? diopter / maxDiopter : 0f;
+    }
+
+    private void toggleLoupe(float x, float y) {
+        loupe = !loupe;
+        float k = loupe ? 4f : 1f;
+        for (View v : new View[]{texture, peakView}) {
+            v.setPivotX(x);
+            v.setPivotY(y);
+            v.setScaleX(k);
+            v.setScaleY(k);
+        }
+        tvLoupe.setVisibility(loupe ? View.VISIBLE : View.GONE);
+    }
+
+    private void addThumb(File f, int pos, int total) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inSampleSize = 32;
+            Bitmap b = BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+            if (b == null) return;
+            if (sensorOrientation != 0) {
+                Matrix rm = new Matrix();
+                rm.postRotate(sensorOrientation);
+                b = Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), rm, true);
+            }
+            final Bitmap bm = b;
+            runOnUiThread(() -> {
+                ImageView iv = new ImageView(this);
+                int hPx = (int) (56 * getResources().getDisplayMetrics().density);
+                int wPx = hPx * bm.getWidth() / Math.max(1, bm.getHeight());
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(wPx, hPx);
+                lp.setMarginEnd((int) (3 * getResources().getDisplayMetrics().density));
+                iv.setLayoutParams(lp);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setImageBitmap(bm);
+                thumbRow.addView(iv);
+                thumbScroll.post(() -> thumbScroll.fullScroll(View.FOCUS_RIGHT));
+            });
+        } catch (Throwable ignored) {}
     }
 
     private void refreshStatus() {

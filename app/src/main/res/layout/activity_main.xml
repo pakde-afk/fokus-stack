@@ -32,6 +32,38 @@
             android:layout_height="match_parent"
             android:alpha="0.8"
             android:scaleType="fitXY" />
+
+        <TextView
+            android:id="@+id/tvLoupe"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="8dp"
+            android:background="#99000000"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
+            android:text="LUPA 4x · ketuk untuk kembali"
+            android:textColor="#FFC94D"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <HorizontalScrollView
+            android:id="@+id/thumbScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="#AA000000"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/thumbRow"
+                android:layout_width="wrap_content"
+                android:layout_height="64dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="4dp" />
+        </HorizontalScrollView>
     </FrameLayout>
 
     <ScrollView
@@ -228,7 +260,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Cara pakai: pasang HP di tripod. Geser Fokus sampai bagian objek yang paling dekat tampak hijau, tekan Set titik DEKAT. Geser lagi sampai bagian paling jauh hijau, tekan Set titik JAUH. Lalu tekan STACK dan jangan sentuh HP sampai selesai."
+                android:text="Cara pakai: pasang HP di tripod. Ketuk pratinjau untuk lupa 4x agar fokus lebih teliti. Geser Fokus sampai bagian objek yang paling dekat tampak hijau, tekan Set titik DEKAT. Geser lagi sampai bagian paling jauh hijau, tekan Set titik JAUH. Lalu tekan STACK dan jangan sentuh HP sampai selesai."
                 android:textColor="#8A8F99"
                 android:textSize="12sp" />
         </LinearLayout>

@@ -6,7 +6,6 @@ import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.view.WindowManager;
 import android.widget.Button;
-import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -24,7 +23,7 @@ import java.util.ArrayList;
 
 public class StackActivity extends Activity {
 
-    private ImageView iv;
+    private ZoomImageView iv;
     private TextView tvProgress;
     private ProgressBar pb;
     private Button btnToggle, btnSave, btnDiscard;
@@ -86,14 +85,14 @@ public class StackActivity extends Activity {
                     }
                 });
                 result = r;
-                resultBmp = toBitmap(r, 2400);
+                resultBmp = toBitmap(r, 4096);
                 heatBmp = toBitmap(stacker.getHeatmap(), 1200);
                 runOnUiThread(() -> {
                     working = false;
                     iv.setImageBitmap(resultBmp);
                     pb.setProgress(100);
                     tvProgress.setText("Selesai: " + files.size() + " foto digabung ("
-                            + result.cols() + "×" + result.rows() + ")");
+                            + result.cols() + "×" + result.rows() + "). Cubit untuk zoom.");
                     btnToggle.setEnabled(true);
                     btnSave.setEnabled(true);
                 });
