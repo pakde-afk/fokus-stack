@@ -984,7 +984,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void setControlsEnabled(boolean en) {
         int[] ids = {R.id.btnNear, R.id.btnFar, R.id.btnMinus, R.id.btnPlus, R.id.btnPhoto, R.id.btnStack,
                 R.id.btnMore, R.id.btnAuto};
-        for (int id : ids) findViewById(id).setEnabled(en);
+        for (int id : ids) {
+            findViewById(id).setEnabled(en);
+            findViewById(id).setAlpha(en ? 1f : 0.4f);
+        }
         sbDial.setEnabled(en);
         sbFrames.setEnabled(en);
         rangeBar.setEnabled(en && maxDiopter > 0);

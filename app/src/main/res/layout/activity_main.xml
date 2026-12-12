@@ -81,6 +81,74 @@
         </HorizontalScrollView>
     </FrameLayout>
 
+    <!-- Tombol utama tepat di bawah pratinjau, supaya mudah dijangkau jempol -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="#000000"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingVertical="8dp">
+        <Button
+            android:id="@+id/btnLoupe"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:layout_marginHorizontal="10dp"
+            android:background="@drawable/btn_round_dark"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
+            android:text="Lupa"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="13sp" />
+        <Button
+            android:id="@+id/btnPhoto"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_marginHorizontal="10dp"
+            android:background="@drawable/btn_round_photo"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
+            android:text="FOTO"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+        <Button
+            android:id="@+id/btnStack"
+            android:layout_width="80dp"
+            android:layout_height="80dp"
+            android:layout_marginHorizontal="10dp"
+            android:background="@drawable/btn_round_stack"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
+            android:text="STACK"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+        <Button
+            android:id="@+id/btnMore"
+            android:layout_width="54dp"
+            android:layout_height="54dp"
+            android:layout_marginHorizontal="10dp"
+            android:background="@drawable/btn_round_dark"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:stateListAnimator="@null"
+            android:text="⋯"
+            android:textAllCaps="false"
+            android:textColor="#FFFFFF"
+            android:textSize="22sp" />
+    </LinearLayout>
+
     <ScrollView
         android:id="@+id/ctlScroll"
         android:layout_width="match_parent"
@@ -354,43 +422,4 @@
         </LinearLayout>
     </ScrollView>
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#000000"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="6dp">
-        <Button
-            android:id="@+id/btnLoupe"
-            style="@style/Btn"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="0.9"
-            android:text="Lupa" />
-        <Button
-            android:id="@+id/btnPhoto"
-            style="@style/Btn"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="FOTO" />
-        <Button
-            android:id="@+id/btnStack"
-            style="@style/Btn"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1.4"
-            android:text="STACK"
-            android:backgroundTint="#7B2FF7"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold" />
-        <Button
-            android:id="@+id/btnMore"
-            style="@style/Btn"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="0.7"
-            android:text="⋯" />
-    </LinearLayout>
 </LinearLayout>
