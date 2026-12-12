@@ -123,7 +123,7 @@ public final class CameraInfo {
                         : String.format(Locale.US, "%.2f dioptri (≈%s)", mf, Util.distance(mf)))
                   .append(" · kalibrasi ").append(calib(c.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION)))
                   .append('\n');
-                Range<Float> zr = c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+                Range<Float> zr = Build.VERSION.SDK_INT >= 30 ? c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) : null;
                 if (zr != null) sb.append(String.format(Locale.US, "Zoom: %.2fx – %.1fx\n", zr.getLower(), zr.getUpper()));
                 int[] caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
                 sb.append("Manual sensor: ").append(has(caps, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR) ? "ya" : "tidak")
@@ -139,7 +139,7 @@ public final class CameraInfo {
                         sb.append("JPEG maks: ").append(big.getWidth()).append('x').append(big.getHeight()).append('\n');
                     }
                 }
-                Set<String> phys = c.getPhysicalCameraIds();
+                Set<String> phys = Build.VERSION.SDK_INT >= 28 ? c.getPhysicalCameraIds() : null;
                 if (phys != null && !phys.isEmpty()) {
                     sb.append("Lensa fisik di dalamnya: ").append(phys).append('\n');
                     for (String p : phys) {

@@ -37,6 +37,7 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -136,6 +137,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private boolean uncalibrated = false;
     private volatile float zoomRatio = 1f;
     private Range<Float> zoomRange;
+    private boolean cropZoom = false;   // Android < 11: zoom digital lewat crop region
     private boolean manualSensor = false;
     private volatile boolean manualExp = false;
     private volatile int iso = 100;
@@ -375,7 +377,16 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (s == null) { ivGallery.setImageDrawable(null); return; }
         new Thread(() -> {
             try {
-                Bitmap b = getContentResolver().loadThumbnail(Uri.parse(s), new Size(192, 192), null);
+                Bitmap b;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    b = getContentResolver().loadThumbnail(Uri.parse(s), new Size(192, 192), null);
+                } else {
+                    BitmapFactory.Options o = new BitmapFactory.Options();
+                    o.inSampleSize = 16;
+                    try (java.io.InputStream in = getContentResolver().openInputStream(Uri.parse(s))) {
+                        b = BitmapFactory.decodeStream(in, null, o);
+                    }
+                }
                 runOnUiThread(() -> ivGallery.setImageBitmap(b));
             } catch (Throwable t) {
                 runOnUiThread(() -> ivGallery.setImageDrawable(null));
@@ -485,7 +496,11 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void openCamera() {
         if (device != null || opening) return;
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
+            if (Build.VERSION.SDK_INT < 29) {
+                requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_CAM);
+            } else {
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
+            }
             return;
         }
         if (camHandler == null) return;
@@ -495,9 +510,23 @@ public class MainActivity extends Activity implements SensorEventListener {
             sensorOrientation = so == null ? 90 : so;
             Float mf = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
             maxDiopter = mf == null ? 0f : mf;
+            int[] afModes = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES);
+            boolean afOff = false;
+            if (afModes != null) for (int x : afModes) if (x == CameraMetadata.CONTROL_AF_MODE_OFF) afOff = true;
+            if (!afOff) maxDiopter = 0f;
+            if (maxDiopter <= 0f) {
+                toast("Kamera ini tidak mengizinkan fokus manual untuk aplikasi lain, jadi focus bracketing "
+                        + "tidak bisa dipakai. Coba kamera lain (⋯ → Pilih kamera), atau gabungkan foto lewat "
+                        + "Stack dari Galeri.");
+            }
             Integer cal = c.get(CameraCharacteristics.LENS_INFO_FOCUS_DISTANCE_CALIBRATION);
             uncalibrated = cal != null && cal == CameraMetadata.LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED;
-            zoomRange = c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE);
+            zoomRange = Build.VERSION.SDK_INT >= 30 ? c.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) : null;
+            cropZoom = false;
+            if (zoomRange == null) {
+                Float md = c.get(CameraCharacteristics.SCALER_AVAILABLE_MAX_DIGITAL_ZOOM);
+                if (md != null && md > 1.01f) { zoomRange = new Range<>(1f, md); cropZoom = true; }
+            }
             activeArray = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE);
             Integer mr = c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF);
             maxAfRegions = mr == null ? 0 : mr;
@@ -526,7 +555,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (map == null) throw new IllegalStateException("tidak ada konfigurasi stream");
             previewSize = choose(map.getOutputSizes(SurfaceTexture.class), 1920);
             Size yuv = choose(map.getOutputSizes(ImageFormat.YUV_420_888), 800);
-            Size jpg = chooseByArea(map.getOutputSizes(ImageFormat.JPEG), 13_000_000L);
+            Size jpg = chooseByArea(map.getOutputSizes(ImageFormat.JPEG), maxPhotoArea());
 
             yuvReader = ImageReader.newInstance(yuv.getWidth(), yuv.getHeight(), ImageFormat.YUV_420_888, 2);
             yuvReader.setOnImageAvailableListener(this::onYuv, anaHandler);
@@ -585,6 +614,17 @@ public class MainActivity extends Activity implements SensorEventListener {
         } catch (Exception e) {
             toast("Sesi kamera gagal: " + e.getMessage());
         }
+    }
+
+    /** Batasi resolusi foto sesuai RAM HP supaya penggabungan tidak kehabisan memori. */
+    private long maxPhotoArea() {
+        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+        am.getMemoryInfo(mi);
+        double gb = mi.totalMem / 1e9;
+        if (gb < 3.2) return 5_200_000L;    // HP RAM 2–3 GB: ±5 MP
+        if (gb < 4.5) return 8_500_000L;    // RAM 4 GB: ±8 MP
+        return 13_000_000L;                 // RAM 6 GB ke atas: ±12 MP
     }
 
     private static Size choose(Size[] sizes, int maxW) {
@@ -658,7 +698,17 @@ public class MainActivity extends Activity implements SensorEventListener {
             b.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF);
             b.set(CaptureRequest.LENS_FOCUS_DISTANCE, diopter);
         }
-        if (zoomRange != null) b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
+        if (zoomRange != null) {
+            if (cropZoom) {
+                if (activeArray != null) {
+                    int w = Math.round(activeArray.width() / zoomRatio), h = Math.round(activeArray.height() / zoomRatio);
+                    int l = activeArray.left + (activeArray.width() - w) / 2, t = activeArray.top + (activeArray.height() - h) / 2;
+                    b.set(CaptureRequest.SCALER_CROP_REGION, new Rect(l, t, l + w, t + h));
+                }
+            } else if (Build.VERSION.SDK_INT >= 30) {
+                b.set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomRatio);
+            }
+        }
         if (e.manual) {
             b.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF);
             b.set(CaptureRequest.SENSOR_SENSITIVITY, e.iso);
@@ -682,7 +732,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             lastFocus = res.get(CaptureResult.LENS_FOCUS_DISTANCE);
             lastLensState = res.get(CaptureResult.LENS_STATE);
             lastAfState = res.get(CaptureResult.CONTROL_AF_STATE);
-            String phys = res.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID);
+            String phys = Build.VERSION.SDK_INT >= 29 ? res.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) : null;
             if (phys != null && !phys.equals(activePhys)) {
                 activePhys = phys;
                 onPhysChanged(phys);
@@ -737,9 +787,17 @@ public class MainActivity extends Activity implements SensorEventListener {
         else if (sensorOrientation == 270) { sx = 1 - v; sy = u; }
         else if (sensorOrientation == 180) { sx = 1 - u; sy = 1 - v; }
         else { sx = u; sy = v; }
-        int w = activeArray.width(), h = activeArray.height();
+        // Android 11+: area fokus mengikuti bidang pandang yang sudah di-zoom.
+        // Android lama (zoom lewat crop): petakan ke area crop.
+        Rect vis = activeArray;
+        if (cropZoom && zoomRatio > 1f) {
+            int cw = Math.round(activeArray.width() / zoomRatio), ch = Math.round(activeArray.height() / zoomRatio);
+            int cl = activeArray.left + (activeArray.width() - cw) / 2, ct = activeArray.top + (activeArray.height() - ch) / 2;
+            vis = new Rect(cl, ct, cl + cw, ct + ch);
+        }
+        int w = vis.width(), h = vis.height();
         int half = (int) (Math.min(w, h) * 0.06f);
-        int cx = activeArray.left + (int) (sx * w), cy = activeArray.top + (int) (sy * h);
+        int cx = vis.left + (int) (sx * w), cy = vis.top + (int) (sy * h);
         int l = Math.max(activeArray.left, cx - half), t = Math.max(activeArray.top, cy - half);
         int r = Math.min(activeArray.right - 1, cx + half), btm = Math.min(activeArray.bottom - 1, cy + half);
         if (r <= l || btm <= t) return null;

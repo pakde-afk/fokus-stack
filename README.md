@@ -1,6 +1,6 @@
 # Fokus Stack
 
-Aplikasi kamera Android untuk foto makro *focus stacking* (dibuat untuk Xiaomi 15T Pro), dengan alur kerja meniru Reeflex Pro Camera 3.5.
+Aplikasi kamera Android (Android 8.0 ke atas, HP 64-bit maupun 32-bit) untuk foto makro *focus stacking*, awalnya dibuat untuk Xiaomi 15T Pro, dengan alur kerja meniru Reeflex Pro Camera 3.5.
 
 ## Fitur
 - Kontrol ala Reeflex: label **ISO · SS · EV · MF · WB**, ketuk label lalu atur lewat satu dial, tombol Auto per kontrol
@@ -18,3 +18,8 @@ Aplikasi kamera Android untuk foto makro *focus stacking* (dibuat untuk Xiaomi 1
 APK terbaru: https://github.com/pakde-afk/fokus-stack/releases/latest/download/FokusStack.apk
 
 Setiap perubahan di cabang `main` otomatis dirakit oleh GitHub Actions.
+
+## Kompatibilitas
+- Android 8.0 (2017) ke atas, prosesor ARM 64-bit dan 32-bit
+- Resolusi foto otomatis menyesuaikan RAM HP (±5 MP untuk RAM 2–3 GB, ±8 MP untuk 4 GB, ±12 MP untuk 6 GB ke atas)
+- Focus bracketing butuh kamera yang mengizinkan fokus manual (Camera2). Di HP yang tidak mengizinkannya, aplikasi tetap bisa dipakai untuk memotret biasa dan **Stack dari Galeri**

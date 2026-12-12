@@ -28,6 +28,7 @@ public final class Util {
 
     /** Simpan gambar ke Galeri, di Pictures/FokusStack (atau subfolder di dalamnya). */
     public static Uri saveImage(Context c, byte[] bytes, String name, String mime, String sub) throws IOException {
+        if (android.os.Build.VERSION.SDK_INT < 29) return saveImageLegacy(c, bytes, name, mime, sub);
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
         v.put(MediaStore.Images.Media.MIME_TYPE, mime);
@@ -43,6 +44,23 @@ public final class Util {
         v.clear();
         v.put(MediaStore.Images.Media.IS_PENDING, 0);
         c.getContentResolver().update(uri, v, null, null);
+        return uri;
+    }
+
+    /** Android 8–9: tulis langsung ke folder Pictures lalu daftarkan ke Galeri. */
+    @SuppressWarnings("deprecation")
+    private static Uri saveImageLegacy(Context c, byte[] bytes, String name, String mime, String sub) throws IOException {
+        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "FokusStack" + (sub == null ? "" : "/" + sub));
+        if (!dir.exists() && !dir.mkdirs()) throw new IOException("Folder Galeri tidak bisa dibuat (izin penyimpanan?)");
+        File f = new File(dir, name);
+        try (FileOutputStream out = new FileOutputStream(f)) { out.write(bytes); }
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.Images.Media.DATA, f.getAbsolutePath());
+        v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+        v.put(MediaStore.Images.Media.MIME_TYPE, mime);
+        Uri uri = c.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        if (uri == null) throw new IOException("Galeri menolak file baru");
         return uri;
     }
 
