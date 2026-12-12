@@ -19,6 +19,7 @@ public final class Prefs {
     public static final String FRAMES = "frames";
     public static final String NEAR = "near";
     public static final String FAR = "far";
+    public static final String LAST_URI = "lastUri";
 
     public static final String[] SPEED_L = {"Cepat", "Seimbang", "Lambat (paling teliti)"};
     public static final String[] ALIGN_L = {"Cepat", "Seimbang (disarankan)", "Presisi (lebih lama)"};
@@ -38,6 +39,9 @@ public final class Prefs {
     public static void set(Context c, String key, int v) { sp(c).edit().putInt(key, v).apply(); }
     public static float getF(Context c, String key, float def) { return sp(c).getFloat(key, def); }
     public static void setF(Context c, String key, float v) { sp(c).edit().putFloat(key, v).apply(); }
+
+    public static String getS(Context c, String key) { return sp(c).getString(key, null); }
+    public static void setS(Context c, String key, String v) { sp(c).edit().putString(key, v).apply(); }
 
     public static int speed(Context c) { return get(c, SPEED, 1); }
     public static int align(Context c) { return get(c, ALIGN, 1); }

@@ -32,6 +32,11 @@ import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.Uri;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -52,6 +57,7 @@ import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.NumberPicker;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -111,11 +117,14 @@ public class MainActivity extends Activity implements SensorEventListener {
     private ImageView peakView;
     private OverlayView overlay;
     private HistogramView histo;
-    private TextView tvStatus, tvDial, tvRange, tvCount, tvStep, tvLoupe;
+    private TextView tvStatus, tvDial, tvRange, tvCount, tvLoupe, tvFormat;
     private TextView[] chips;
-    private TextView tgPeak, tgZebra, tgHisto, tgGrid, tgLevel;
-    private SeekBar sbDial, sbFrames;
-    private Button btnAuto, btnTorchDummy;
+    private IconView tgPeak, tgZebra, tgHisto, tgGrid, tgLevel, btnBracket, btnLoupe, btnMore;
+    private RulerView ruler;
+    private TextView btnAuto;
+    private ImageView ivGallery;
+    private View btnShutter;
+    private boolean bracketMode = true;
     private RangeBarView rangeBar;
     private LinearLayout zoomRow, thumbRow;
     private HorizontalScrollView thumbScroll;
@@ -202,10 +211,14 @@ public class MainActivity extends Activity implements SensorEventListener {
         tvDial = findViewById(R.id.tvDial);
         tvRange = findViewById(R.id.tvRange);
         tvCount = findViewById(R.id.tvCount);
-        tvStep = findViewById(R.id.tvStep);
+        tvFormat = findViewById(R.id.tvFormat);
+        ivGallery = findViewById(R.id.ivGallery);
+        btnShutter = findViewById(R.id.btnShutter);
+        btnBracket = findViewById(R.id.btnBracket);
+        btnLoupe = findViewById(R.id.btnLoupe);
+        btnMore = findViewById(R.id.btnMore);
         tvLoupe = findViewById(R.id.tvLoupe);
-        sbDial = findViewById(R.id.sbDial);
-        sbFrames = findViewById(R.id.sbFrames);
+        ruler = findViewById(R.id.ruler);
         btnAuto = findViewById(R.id.btnAuto);
         rangeBar = findViewById(R.id.rangeBar);
         zoomRow = findViewById(R.id.zoomRow);
@@ -213,7 +226,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         thumbScroll = findViewById(R.id.thumbScroll);
         chips = new TextView[]{findViewById(R.id.chipIso), findViewById(R.id.chipSs), findViewById(R.id.chipEv),
                 findViewById(R.id.chipMf), findViewById(R.id.chipWb)};
-        tgPeak = findViewById(R.id.tgPeak);
+        tgPeak = findViewById(R.id.btnPeak);
         tgZebra = findViewById(R.id.tgZebra);
         tgHisto = findViewById(R.id.tgHisto);
         tgGrid = findViewById(R.id.tgGrid);
@@ -254,10 +267,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             final int p = i;
             chips[i].setOnClickListener(v -> selectParam(p));
         }
-        sbDial.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) onDial(p); }
-            @Override public void onStartTrackingTouch(SeekBar s) { if (selected == P_MF) autoLoupeStart(); }
-            @Override public void onStopTrackingTouch(SeekBar s) { if (selected == P_MF) autoLoupeStop(); }
+        ruler.setListener(new RulerView.Listener() {
+            @Override public void onValue(float v) { onDial(Math.round(v * 1000)); }
+            @Override public void onStart() { if (selected == P_MF) autoLoupeStart(); }
+            @Override public void onStop() { if (selected == P_MF) autoLoupeStop(); }
         });
         btnAuto.setOnClickListener(v -> onAutoButton());
 
@@ -278,13 +291,22 @@ public class MainActivity extends Activity implements SensorEventListener {
             Prefs.setF(this, Prefs.FAR, focusNorm);
             updateRangeLabel();
         });
-        findViewById(R.id.btnMinus).setOnClickListener(v -> setFrames(frameCount - 1));
-        findViewById(R.id.btnPlus).setOnClickListener(v -> setFrames(frameCount + 1));
-        sbFrames.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int p, boolean user) { if (user) setFrames(3 + p); }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
+        tvCount.setOnClickListener(v -> pickFrames());
+        btnBracket.setOnClickListener(v -> {
+            bracketMode = !bracketMode;
+            Prefs.set(this, "bracketMode", bracketMode ? 1 : 0);
+            applyBracketMode();
+            toast(bracketMode ? "Mode Focus Bracketing: shutter memotret " + frameCount + " foto lalu stack"
+                    : "Mode foto tunggal");
         });
+        tvFormat.setOnClickListener(v -> {
+            int f = Prefs.format(this) == 0 ? 1 : 0;
+            Prefs.set(this, Prefs.FORMAT, f);
+            tvFormat.setText(f == 1 ? "PNG" : "JPEG");
+        });
+        ivGallery.setClipToOutline(true);
+        ivGallery.setOnClickListener(v -> openLastResult());
+        ivGallery.setOnLongClickListener(v -> { pickFromGallery(); return true; });
 
         tgPeak.setOnClickListener(v -> { peaking = !peaking; refreshToggles(); });
         tgZebra.setOnClickListener(v -> { zebra = !zebra; refreshToggles(); });
@@ -292,10 +314,9 @@ public class MainActivity extends Activity implements SensorEventListener {
         tgGrid.setOnClickListener(v -> { grid = !grid; overlay.setGrid(grid); refreshToggles(); });
         tgLevel.setOnClickListener(v -> { level = !level; overlay.setLevel(level); registerLevel(); refreshToggles(); });
 
-        findViewById(R.id.btnLoupe).setOnClickListener(v -> { autoLoupeOn = false; setLoupe(!loupe); });
-        findViewById(R.id.btnStack).setOnClickListener(v -> startStack());
-        findViewById(R.id.btnPhoto).setOnClickListener(v -> takePhoto());
-        findViewById(R.id.btnMore).setOnClickListener(this::showMore);
+        btnLoupe.setOnClickListener(v -> { autoLoupeOn = false; setLoupe(!loupe); });
+        btnShutter.setOnClickListener(v -> shutter());
+        btnMore.setOnClickListener(this::showMore);
 
         orientListener = new OrientationEventListener(this) {
             @Override public void onOrientationChanged(int o) {
@@ -304,7 +325,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         };
 
+        bracketMode = Prefs.get(this, "bracketMode", 1) == 1;
+        tvFormat.setText(Prefs.format(this) == 1 ? "PNG" : "JPEG");
         setFrames(frameCount);
+        applyBracketMode();
         refreshToggles();
         cameraId = defaultCamera();
     }
@@ -315,7 +339,61 @@ public class MainActivity extends Activity implements SensorEventListener {
         startThreads();
         if (orientListener.canDetectOrientation()) orientListener.enable();
         registerLevel();
+        loadGalleryThumb();
         if (texture.isAvailable()) openCamera();
+    }
+
+    // ================================================================== shutter, mode, galeri
+
+    private void shutter() {
+        if (bracketMode) startStack(); else takePhoto();
+    }
+
+    private void applyBracketMode() {
+        btnBracket.setActive(bracketMode);
+        btnShutter.setBackgroundResource(bracketMode ? R.drawable.shutter_stack : R.drawable.shutter_photo);
+        rangeBar.setAlpha(bracketMode ? 1f : 0.45f);
+    }
+
+    private void pickFrames() {
+        if (busy) return;
+        NumberPicker np = new NumberPicker(this);
+        np.setMinValue(3);
+        np.setMaxValue(100);
+        np.setValue(frameCount);
+        np.setWrapSelectorWheel(false);
+        new AlertDialog.Builder(this)
+                .setTitle("Jumlah foto per bracket")
+                .setView(np)
+                .setPositiveButton("OK", (d, w) -> setFrames(np.getValue()))
+                .setNegativeButton("Batal", null)
+                .show();
+    }
+
+    private void loadGalleryThumb() {
+        final String s = Prefs.getS(this, Prefs.LAST_URI);
+        if (s == null) { ivGallery.setImageDrawable(null); return; }
+        new Thread(() -> {
+            try {
+                Bitmap b = getContentResolver().loadThumbnail(Uri.parse(s), new Size(192, 192), null);
+                runOnUiThread(() -> ivGallery.setImageBitmap(b));
+            } catch (Throwable t) {
+                runOnUiThread(() -> ivGallery.setImageDrawable(null));
+            }
+        }).start();
+    }
+
+    private void openLastResult() {
+        String s = Prefs.getS(this, Prefs.LAST_URI);
+        if (s == null) { pickFromGallery(); return; }
+        try {
+            Intent it = new Intent(Intent.ACTION_VIEW);
+            it.setDataAndType(Uri.parse(s), "image/*");
+            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(it);
+        } catch (Exception e) {
+            pickFromGallery();
+        }
     }
 
     @Override
@@ -740,7 +818,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         for (int i = 0; i < chips.length; i++) {
             chips[i].setBackgroundResource(i == p ? R.drawable.chip_sel : R.drawable.chip_bg);
         }
-        btnAuto.setText(p == P_MF ? "AF" : p == P_EV ? "0" : "Auto");
+        btnAuto.setText(p == P_MF ? "AF" : p == P_EV ? "0" : "AUTO");
         syncDial();
         updateDialLabel();
     }
@@ -775,7 +853,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 p = wbModes.length > 1 ? wbIdx * 1000 / (wbModes.length - 1) : 0;
                 break;
         }
-        sbDial.setProgress(Math.max(0, Math.min(1000, p)));
+        ruler.setValue(Math.max(0, Math.min(1000, p)) / 1000f);
     }
 
     private void freezeExposureIfNeeded() {
@@ -821,7 +899,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void setFocusNorm(float v, boolean moveDial) {
         focusNorm = Math.max(0f, Math.min(1f, v));
         rangeBar.setCurrent(focusNorm);
-        if (moveDial && selected == P_MF) sbDial.setProgress(Math.round(focusNorm * 1000));
+        if (moveDial && selected == P_MF) ruler.setValue(focusNorm);
         updateDialLabel();
         refreshChips();
         updatePreview();
@@ -887,20 +965,29 @@ public class MainActivity extends Activity implements SensorEventListener {
     }
 
     private void refreshChips() {
-        chips[P_ISO].setText("ISO\n" + (manualExp ? String.valueOf(iso) : "A " + (lastIso == null ? "-" : lastIso)));
-        chips[P_SS].setText("SS\n" + (manualExp ? Util.shutter(expNs) : "A " + Util.shutter(lastExp)));
-        chips[P_EV].setText("EV\n" + (manualExp ? "–" : evStr()));
-        chips[P_MF].setText(String.format(Locale.US, "MF\n%.2f", focusNorm));
-        chips[P_WB].setText("WB\n" + (wbIdx == 0 ? "A" : wbLabels[Math.min(wbIdx, wbLabels.length - 1)]));
+        chips[P_ISO].setText(chipText("ISO", manualExp ? String.valueOf(iso) : (lastIso == null ? "-" : String.valueOf(lastIso)), !manualExp));
+        chips[P_SS].setText(chipText("SS", manualExp ? Util.shutter(expNs) : Util.shutter(lastExp), !manualExp));
+        chips[P_EV].setText(chipText("EV", manualExp ? "–" : evStr(), false));
+        chips[P_MF].setText(chipText("MF", String.format(Locale.US, "%.2f", focusNorm), false));
+        chips[P_WB].setText(chipText("WB", wbIdx == 0 ? "Auto" : wbLabels[Math.min(wbIdx, wbLabels.length - 1)], false));
+    }
+
+    /** Label tebal di atas, nilai kecil abu-abu di bawah (seperti Reeflex). "A" = auto. */
+    private CharSequence chipText(String label, String value, boolean auto) {
+        String v = auto ? "A " + value : value;
+        SpannableString sp = new SpannableString(label + "\n" + v);
+        int n = label.length();
+        sp.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, n, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sp.setSpan(new RelativeSizeSpan(1.05f), 0, n, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sp.setSpan(new RelativeSizeSpan(0.78f), n + 1, sp.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sp.setSpan(new ForegroundColorSpan(Color.parseColor("#AEB3BD")), n + 1, sp.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return sp;
     }
 
     private void refreshToggles() {
-        TextView[] t = {tgPeak, tgZebra, tgHisto, tgGrid, tgLevel};
+        IconView[] t = {tgPeak, tgZebra, tgHisto, tgGrid, tgLevel};
         boolean[] on = {peaking, zebra, histogram, grid, level};
-        for (int i = 0; i < t.length; i++) {
-            t[i].setTextColor(on[i] ? Color.parseColor("#FFC94D") : Color.parseColor("#7A7F89"));
-            t[i].setBackgroundResource(on[i] ? R.drawable.chip_sel : R.drawable.chip_bg);
-        }
+        for (int i = 0; i < t.length; i++) t[i].setActive(on[i]);
         peakView.setVisibility(peaking || zebra ? View.VISIBLE : View.INVISIBLE);
         histo.setVisibility(histogram ? View.VISIBLE : View.GONE);
     }
@@ -908,14 +995,13 @@ public class MainActivity extends Activity implements SensorEventListener {
     private void setFrames(int n) {
         frameCount = Math.max(3, Math.min(100, n));
         Prefs.set(this, Prefs.FRAMES, frameCount);
-        tvCount.setText("Jumlah foto: " + frameCount);
-        sbFrames.setProgress(frameCount - 3);
+        tvCount.setText(frameCount + " foto");
         updateRangeLabel();
     }
 
     private void updateRangeLabel() {
         float near = rangeBar.getNear(), far = rangeBar.getFar();
-        tvRange.setText(String.format(Locale.US, "Rentang fokus  D %.2f (%s)  →  J %.2f (%s)",
+        tvRange.setText(String.format(Locale.US, "D %.2f (%s)  →  J %.2f (%s)",
                 near, Util.distance(near * maxDiopter), far, Util.distance(far * maxDiopter)));
         float a = Util.mm(near * maxDiopter), b = Util.mm(far * maxDiopter);
         String s;
@@ -928,7 +1014,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             s = String.format(Locale.US, "Kedalaman ≈ %s · langkah ≈ %s per foto%s",
                     fmtMm(depth), fmtMm(step), uncalibrated ? " (perkiraan)" : "");
         }
-        tvStep.setText(s);
+        tvRange.setText(tvRange.getText() + (s.isEmpty() ? "" : "\n" + s));
     }
 
     private static String fmtMm(float mm) {
@@ -950,10 +1036,17 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (zoomRange != null) {
             for (float z : ZOOMS) {
                 if (!zoomRange.contains(z)) continue;
-                Button b = new Button(this, null, 0, R.style.Btn);
-                b.setText((z < 1 ? String.format(Locale.US, "%.1f", z) : String.valueOf((int) z)) + "x");
+                TextView b = new TextView(this);
+                float dn = getResources().getDisplayMetrics().density;
+                b.setText(z < 1 ? String.format(Locale.US, ".%d", Math.round(z * 10)) : String.valueOf((int) z));
                 b.setTag(z);
-                b.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                b.setGravity(android.view.Gravity.CENTER);
+                b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+                LinearLayout.LayoutParams zl = new LinearLayout.LayoutParams((int) (34 * dn), (int) (34 * dn));
+                zl.setMarginStart((int) (2 * dn));
+                zl.setMarginEnd((int) (2 * dn));
+                b.setLayoutParams(zl);
                 b.setOnClickListener(v -> {
                     if (busy) return;
                     zoomRatio = (Float) v.getTag();
@@ -977,19 +1070,24 @@ public class MainActivity extends Activity implements SensorEventListener {
         for (int i = 0; i < zoomRow.getChildCount(); i++) {
             View v = zoomRow.getChildAt(i);
             boolean on = v.getTag() instanceof Float && Math.abs((Float) v.getTag() - zoomRatio) < 0.01f;
-            ((Button) v).setTextColor(on ? Color.parseColor("#FFC94D") : Color.WHITE);
+            TextView tv = (TextView) v;
+            float z = (Float) v.getTag();
+            String base = z < 1 ? String.format(Locale.US, ".%d", Math.round(z * 10)) : String.valueOf((int) z);
+            tv.setText(on ? base + "x" : base);
+            tv.setTextColor(on ? Color.BLACK : Color.WHITE);
+            tv.setBackgroundResource(on ? R.drawable.zoom_on : 0);
         }
     }
 
     private void setControlsEnabled(boolean en) {
-        int[] ids = {R.id.btnNear, R.id.btnFar, R.id.btnMinus, R.id.btnPlus, R.id.btnPhoto, R.id.btnStack,
-                R.id.btnMore, R.id.btnAuto};
+        int[] ids = {R.id.btnNear, R.id.btnFar, R.id.tvCount, R.id.btnShutter, R.id.btnMore, R.id.btnAuto,
+                R.id.btnBracket, R.id.tvFormat, R.id.ivGallery};
         for (int id : ids) {
             findViewById(id).setEnabled(en);
             findViewById(id).setAlpha(en ? 1f : 0.4f);
         }
-        sbDial.setEnabled(en);
-        sbFrames.setEnabled(en);
+        ruler.setEnabled(en);
+        zoomRow.setVisibility(en ? View.VISIBLE : View.INVISIBLE);
         rangeBar.setEnabled(en && maxDiopter > 0);
         for (TextView c : chips) c.setEnabled(en);
         for (int i = 0; i < zoomRow.getChildCount(); i++) zoomRow.getChildAt(i).setEnabled(en);
@@ -1136,7 +1234,9 @@ public class MainActivity extends Activity implements SensorEventListener {
             byte[] bytes = new byte[b.remaining()];
             b.get(bytes);
             if (pendingToGallery) {
-                Util.saveJpeg(this, bytes, "Foto_" + Util.stamp() + ".jpg");
+                Uri u = Util.saveJpeg(this, bytes, "Foto_" + Util.stamp() + ".jpg");
+                Prefs.setS(this, Prefs.LAST_URI, u.toString());
+                runOnUiThread(this::loadGalleryThumb);
                 ok = true;
             } else if (pendingFile != null) {
                 try (FileOutputStream fos = new FileOutputStream(pendingFile)) { fos.write(bytes); }

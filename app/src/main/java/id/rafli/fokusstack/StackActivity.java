@@ -270,10 +270,12 @@ public class StackActivity extends Activity {
                 MatOfByte buf = new MatOfByte();
                 if (png) {
                     Imgcodecs.imencode(".png", result, buf, new MatOfInt(Imgcodecs.IMWRITE_PNG_COMPRESSION, 3));
-                    Util.saveImage(this, buf.toArray(), "FokusStack_" + st + ".png", "image/png", null);
+                    android.net.Uri u = Util.saveImage(this, buf.toArray(), "FokusStack_" + st + ".png", "image/png", null);
+                    Prefs.setS(this, Prefs.LAST_URI, u.toString());
                 } else {
                     Imgcodecs.imencode(".jpg", result, buf, new MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, 95));
-                    Util.saveImage(this, buf.toArray(), "FokusStack_" + st + ".jpg", "image/jpeg", null);
+                    android.net.Uri u = Util.saveImage(this, buf.toArray(), "FokusStack_" + st + ".jpg", "image/jpeg", null);
+                    Prefs.setS(this, Prefs.LAST_URI, u.toString());
                 }
                 buf.release();
                 if (bracket) exportFrames(st);
