@@ -16,7 +16,17 @@ public class AutoFitTextureView extends TextureView {
         if (w <= 0 || h <= 0) return;
         ratioW = w;
         ratioH = h;
-        post(this::requestLayout);
+        post(() -> {
+            // lepas kunci ukuran kotak induk supaya bisa diukur ulang dengan rasio baru
+            if (getParent() instanceof android.view.View) {
+                android.view.View p = (android.view.View) getParent();
+                android.view.ViewGroup.LayoutParams lp = p.getLayoutParams();
+                lp.width = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+                lp.height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+                p.setLayoutParams(lp);
+            }
+            requestLayout();
+        });
     }
 
     /** Pratinjau sebesar mungkin tanpa melebihi ruang yang tersedia (rasio tetap). */

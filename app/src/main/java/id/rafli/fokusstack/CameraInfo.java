@@ -103,6 +103,15 @@ public final class CameraInfo {
         StringBuilder sb = new StringBuilder();
         sb.append("Perangkat: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
           .append(" · Android ").append(Build.VERSION.RELEASE).append('\n');
+        if (Build.VERSION.SDK_INT >= 31) sb.append("Chipset: ").append(Build.SOC_MANUFACTURER).append(' ').append(Build.SOC_MODEL).append('\n');
+        sb.append("CPU: ").append(Runtime.getRuntime().availableProcessors()).append(" inti · ").append(Build.SUPPORTED_ABIS[0]).append('\n');
+        try {
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.FileReader("/proc/meminfo"));
+            String l = br.readLine();
+            br.close();
+            if (l != null) sb.append(String.format(Locale.US, "RAM: %.1f GB\n", Long.parseLong(l.replaceAll("\\D", "")) / 1048576.0));
+        } catch (Exception ignored) {}
+        sb.append("Android API ").append(Build.VERSION.SDK_INT).append(" · ROM ").append(Build.DISPLAY).append('\n');
         sb.append("Aktif: kamera ").append(activeId)
           .append(activePhys != null ? " · lensa fisik " + activePhys : "").append("\n\n");
         for (String id : allIds(m)) {
@@ -138,6 +147,49 @@ public final class CameraInfo {
                         for (Size s : js) if ((long) s.getWidth() * s.getHeight() > (long) big.getWidth() * big.getHeight()) big = s;
                         sb.append("JPEG maks: ").append(big.getWidth()).append('x').append(big.getHeight()).append('\n');
                     }
+                    // video: fps maksimum & slow-mo (high-speed)
+                    int maxFps = 0;
+                    Range<Integer>[] fr = c.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+                    if (fr != null) for (Range<Integer> r : fr) maxFps = Math.max(maxFps, r.getUpper());
+                    sb.append("FPS biasa maks: ").append(maxFps);
+                    StringBuilder hs = new StringBuilder();
+                    try {
+                        for (Size s : map.getHighSpeedVideoSizes()) {
+                            int f = 0;
+                            for (Range<Integer> r : map.getHighSpeedVideoFpsRangesFor(s)) f = Math.max(f, r.getUpper());
+                            String e = s.getWidth() + "x" + s.getHeight() + "@" + f;
+                            if (hs.indexOf(e) >= 0) continue;
+                            if (hs.length() > 0) hs.append(", ");
+                            hs.append(e);
+                        }
+                    } catch (Throwable ignored) {}
+                    sb.append(" · Slow-mo: ").append(hs.length() > 0 ? hs : "tidak ada").append('\n');
+                }
+                int[] ois = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION);
+                int[] eis = c.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES);
+                sb.append("OIS: ").append(has(ois, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) ? "ya" : "tidak")
+                  .append(" · EIS bawaan: ").append(has(eis, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) ? "ya" : "tidak");
+                if (Build.VERSION.SDK_INT >= 33)
+                    sb.append(" · 10-bit HDR: ").append(has(caps, CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_DYNAMIC_RANGE_TEN_BIT) ? "ya" : "tidak");
+                sb.append('\n');
+                android.util.SizeF ps = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+                Size pa = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+                if (ps != null && pa != null) {
+                    double mp = (double) pa.getWidth() * pa.getHeight() / 1e6;
+                    double pitch = ps.getWidth() * 1000.0 / pa.getWidth();
+                    sb.append(String.format(Locale.US, "Sensor: %.2f x %.2f mm · %d x %d (%.1f MP) · piksel %.2f µm\n",
+                            ps.getWidth(), ps.getHeight(), pa.getWidth(), pa.getHeight(), mp, pitch));
+                }
+                Range<Integer> iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE);
+                Range<Long> et = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE);
+                if (iso != null || et != null) {
+                    sb.append("ISO: ").append(iso == null ? "?" : iso.getLower() + "–" + iso.getUpper());
+                    if (et != null) sb.append(" · Shutter: ").append(Util.shutter(et.getLower())).append(" – ").append(Util.shutter(et.getUpper()));
+                    sb.append('\n');
+                }
+                Integer ts = c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE);
+                sb.append("Jam sensor: ").append(ts != null && ts == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME ? "realtime (cocok gyro)" : "tidak pasti").append('\n');
+                if (map != null) {
                 }
                 Set<String> phys = Build.VERSION.SDK_INT >= 28 ? c.getPhysicalCameraIds() : null;
                 if (phys != null && !phys.isEmpty()) {

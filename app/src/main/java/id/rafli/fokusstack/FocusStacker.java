@@ -159,7 +159,13 @@ public class FocusStacker {
         if (cancelled) throw new RuntimeException("dibatalkan");
     }
 
+    public static final int METHOD_PYRAMID = 0, METHOD_DEPTHMAP = 1;
+
     public Mat run(List<String> files, int anchor, int alignMode, Listener l) {
+        return run(files, anchor, alignMode, METHOD_PYRAMID, l);
+    }
+
+    public Mat run(List<String> files, int anchor, int alignMode, int method, Listener l) {
         final int n = files.size();
         anchor = Math.max(0, Math.min(n - 1, anchor));
 
@@ -236,6 +242,8 @@ public class FocusStacker {
             chain[i].release();
         }
         invA.release();
+
+        if (method == METHOD_PYRAMID) return fusePyramid(files, warps, size, l);
 
         // ---------- Tahap B: ukur ketajaman ----------
         double sigma = Math.max(2.0, Math.max(size.width, size.height) / 600.0);
@@ -329,6 +337,104 @@ public class FocusStacker {
         Mat out = new Mat();
         f32.convertTo(out, CvType.CV_8UC3);
         f32.release();
+        return out;
+    }
+
+    // ================================================================== metode piramida (anti-halo)
+
+    /**
+     * Penggabungan piramida Laplacian: detail tiap skala diambil dari foto yang paling "berenergi" di
+     * skala itu, lapisan paling kasar dirata-rata. Tepi benda dekat-vs-latar terang tidak berbayang
+     * seperti metode peta kedalaman, karena kabur lebar (skala kasar) dan tepi halus (skala halus)
+     * dipilih terpisah.
+     */
+    private Mat fusePyramid(List<String> files, Mat[] warps, Size size, Listener l) {
+        final int n = files.size();
+        int levels = 0;
+        for (double s = Math.min(size.width, size.height); s >= 64 && levels < 7; s /= 2) levels++;
+        levels = Math.max(2, levels);
+
+        Mat[] fused = new Mat[levels];      // koefisien Laplacian terpilih (CV_32FC3)
+        Mat[] bestE = new Mat[levels];      // energi terbaik per skala (CV_32F)
+        Mat topSum = null;                  // jumlah lapisan teratas (dirata-rata)
+        Mat idx0 = null;                    // foto terpilih di skala terhalus (untuk peta warna)
+
+        for (int i = 0; i < n; i++) {
+            checkCancel();
+            l.progress("Menggabungkan " + (i + 1) + "/" + n, 20 + (int) (i * 75.0 / n));
+            Mat img = fit(loadColor(files.get(i)), size);
+            Mat al = warp(img, warps[i], size);
+            img.release();
+            Mat g = new Mat();
+            al.convertTo(g, CvType.CV_32FC3);
+            al.release();
+
+            for (int k = 0; k < levels; k++) {
+                Mat down = new Mat();
+                Imgproc.pyrDown(g, down, new Size((g.cols() + 1) / 2, (g.rows() + 1) / 2));
+                Mat up = new Mat();
+                Imgproc.pyrUp(down, up, g.size());
+                Mat lap = new Mat();
+                Core.subtract(g, up, lap);
+                up.release();
+                g.release();
+                g = down;
+
+                // energi lokal: |detail| (luma) dihaluskan sedikit supaya pilihan tidak berbintik
+                Mat abs = new Mat();
+                Core.absdiff(lap, new Scalar(0, 0, 0), abs);
+                Mat e = new Mat();
+                Imgproc.cvtColor(abs, e, Imgproc.COLOR_BGR2GRAY);
+                abs.release();
+                Imgproc.GaussianBlur(e, e, new Size(5, 5), 0);
+
+                if (fused[k] == null) {
+                    fused[k] = lap;
+                    bestE[k] = e;
+                    if (k == 0) idx0 = Mat.zeros(e.size(), CvType.CV_8U);
+                } else {
+                    Mat mask = new Mat();
+                    Core.compare(e, bestE[k], mask, Core.CMP_GT);
+                    lap.copyTo(fused[k], mask);
+                    e.copyTo(bestE[k], mask);
+                    if (k == 0) idx0.setTo(new Scalar(i), mask);
+                    mask.release();
+                    lap.release();
+                    e.release();
+                }
+                if (k == 0) {
+                    Mat sc = scan(bestE[0]);
+                    l.heatmap(sc);
+                    sc.release();
+                }
+            }
+            if (topSum == null) topSum = g;
+            else { Core.add(topSum, g, topSum); g.release(); }
+        }
+        for (Mat w : warps) if (w != null) w.release();
+        for (Mat e : bestE) if (e != null) e.release();
+
+        if (idx0 != null) {
+            Imgproc.medianBlur(idx0, idx0, 5);
+            finalHeat = heat(idx0, n);
+            l.heatmap(finalHeat);
+            idx0.release();
+        }
+
+        l.progress("Menyelesaikan…", 97);
+        Core.multiply(topSum, new Scalar(1.0 / n, 1.0 / n, 1.0 / n), topSum);
+        Mat cur = topSum;
+        for (int k = levels - 1; k >= 0; k--) {
+            Mat up = new Mat();
+            Imgproc.pyrUp(cur, up, fused[k].size());
+            cur.release();
+            Core.add(up, fused[k], up);
+            fused[k].release();
+            cur = up;
+        }
+        Mat out = new Mat();
+        cur.convertTo(out, CvType.CV_8UC3);   // convertTo memotong otomatis ke 0..255
+        cur.release();
         return out;
     }
 }

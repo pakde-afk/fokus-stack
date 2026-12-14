@@ -58,6 +58,7 @@ public class StackActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_stack);
+        I18n.apply(getWindow().getDecorView());
         OpenCVLoader.initLocal();
 
         iv = findViewById(R.id.ivResult);
@@ -89,7 +90,7 @@ public class StackActivity extends Activity {
         btnRaw.setOnClickListener(v -> saveRaw());
 
         if (files == null || files.size() < 2) {
-            tvProgress.setText("Perlu minimal 2 foto untuk digabung.");
+            tvProgress.setText(I18n.t(this, "Perlu minimal 2 foto untuk digabung."));
             return;
         }
         prepareAnchor();
@@ -99,7 +100,7 @@ public class StackActivity extends Activity {
 
     private void prepareAnchor() {
         working = true;
-        tvTitle.setText("Pilih anchor");
+        tvTitle.setText(I18n.t(this, "Pilih anchor"));
         tvProgress.setText("Menyiapkan " + files.size() + " foto…");
         final boolean manual = Prefs.anchor(this) == 0;
         new Thread(() -> {
@@ -186,7 +187,7 @@ public class StackActivity extends Activity {
     private void startStack() {
         if (working) return;
         working = true;
-        tvTitle.setText("Focus Stacking");
+        tvTitle.setText(I18n.t(this, "Focus Stacking"));
         anchorScroll.setVisibility(View.GONE);
         btnStart.setVisibility(View.GONE);
         btnRaw.setVisibility(View.GONE);
@@ -195,7 +196,7 @@ public class StackActivity extends Activity {
         final int a = anchor;
         new Thread(() -> {
             try {
-                Mat r = stacker.run(files, a, align, new FocusStacker.Listener() {
+                Mat r = stacker.run(files, a, align, Prefs.method(this), new FocusStacker.Listener() {
                     @Override
                     public void progress(String msg, int pct) {
                         runOnUiThread(() -> { tvProgress.setText(msg); pb.setProgress(pct); });
@@ -231,7 +232,7 @@ public class StackActivity extends Activity {
         tvProgress.setText(msg + (fromGallery ? "" : "\nFoto mentahnya masih bisa disimpan ke Galeri untuk di-stack nanti."));
         if (!fromGallery) btnRaw.setVisibility(View.VISIBLE);
         if (thumbs != null) {
-            btnStart.setText("Coba lagi");
+            btnStart.setText(I18n.t(this, "Coba lagi"));
             btnStart.setVisibility(View.VISIBLE);
         }
     }
@@ -263,7 +264,7 @@ public class StackActivity extends Activity {
         btnDiscard.setEnabled(false);
         final boolean png = Prefs.format(this) == 1;
         final boolean bracket = Prefs.saveBracket(this) && !fromGallery;
-        tvProgress.setText("Menyimpan ke Galeri…");
+        tvProgress.setText(I18n.t(this, "Menyimpan ke Galeri…"));
         new Thread(() -> {
             try {
                 String st = Util.stamp();
@@ -280,7 +281,7 @@ public class StackActivity extends Activity {
                 buf.release();
                 if (bracket) exportFrames(st);
                 runOnUiThread(() -> {
-                    Toast.makeText(this, "Tersimpan di Galeri (Pictures/FokusStack)", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, I18n.t(this, "Tersimpan di Galeri (Pictures/FokusStack)"), Toast.LENGTH_LONG).show();
                     cleanupAndFinish();
                 });
             } catch (Throwable t) {
@@ -324,7 +325,7 @@ public class StackActivity extends Activity {
     private void confirmDiscard() {
         String msg = working ? "Hentikan proses dan buang foto-foto ini?"
                 : result != null ? "Buang hasil tanpa menyimpan?" : "Buang foto-foto ini?";
-        new AlertDialog.Builder(this)
+        new I18n.Dialog(this)
                 .setMessage(msg)
                 .setPositiveButton("Buang", (d, w) -> {
                     stacker.cancelled = true;

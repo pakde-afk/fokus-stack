@@ -9,6 +9,8 @@ public final class Prefs {
 
     public static final String SPEED = "speed";          // 0 cepat, 1 seimbang, 2 lambat
     public static final String ALIGN = "align";          // 0 cepat, 1 seimbang, 2 presisi
+    public static final String METHOD = "stackMethod";   // 0 piramida (anti-halo), 1 peta kedalaman
+    public static final String[] METHOD_L = {"Piramida (anti-bayangan, disarankan)", "Peta kedalaman (cara lama)"};
     public static final String ANCHOR = "anchor";        // 0 pilih sendiri, 1 otomatis
     public static final String TIMER = "timer";          // detik: 0, 2, 5, 10
     public static final String VOLUME = "volume";        // 0 STACK, 1 FOTO, 2 mati
@@ -45,6 +47,7 @@ public final class Prefs {
 
     public static int speed(Context c) { return get(c, SPEED, 1); }
     public static int align(Context c) { return get(c, ALIGN, 1); }
+    public static int method(Context c) { return get(c, METHOD, 0); }
     public static int anchor(Context c) { return get(c, ANCHOR, 0); }
     public static int timerIdx(Context c) { return get(c, TIMER, 0); }
     public static int volume(Context c) { return get(c, VOLUME, 0); }

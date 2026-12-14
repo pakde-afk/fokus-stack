@@ -23,6 +23,16 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Unduh model AI (kedalaman untuk efek bokeh)
+        run: |
+          mkdir -p app/src/main/assets
+          curl -fL --retry 3 -o app/src/main/assets/midas_small.onnx \
+            https://github.com/isl-org/MiDaS/releases/download/v2_1/model-small.onnx
+          curl -fL --retry 3 -o app/src/main/assets/da3_base_fp32.onnx \
+            https://huggingface.co/Heliosoph/da3-base-onnx/resolve/main/model.onnx
+          echo "2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58  app/src/main/assets/midas_small.onnx" | sha256sum -c
+          echo "24e79a00effaa413b45c6ad2004b1161ed26b7018931a0e5f9c406b24b920402  app/src/main/assets/da3_base_fp32.onnx" | sha256sum -c
+
       - name: Rakit APK
         run: gradle assembleRelease --stacktrace --no-daemon
 

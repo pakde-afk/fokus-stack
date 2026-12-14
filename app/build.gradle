@@ -5,6 +5,10 @@ plugins {
 def runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
 
 android {
+    // model AI tidak dikompres (lebih cepat disalin saat pertama dipakai)
+    androidResources {
+        noCompress 'onnx'
+    }
     namespace 'id.rafli.fokusstack'
     compileSdk 35
 
@@ -50,5 +54,7 @@ android {
 }
 
 dependencies {
-    implementation 'org.opencv:opencv:4.10.0'
+    implementation 'org.opencv:opencv:4.14.0'
+    // ONNX Runtime (MIT) untuk model kedalaman kualitas tinggi Depth Anything 3
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.32.0'
 }
