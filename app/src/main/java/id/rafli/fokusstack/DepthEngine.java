@@ -33,22 +33,8 @@ public final class DepthEngine {
     /** Memuat model (sekali, ±0.5 dtk). Jangan dipanggil dari thread UI. */
     public static synchronized DepthEngine get(Context c) throws Exception {
         if (inst != null) return inst;
-        File f = new File(c.getFilesDir(), ASSET);
-        long assetLen;
-        try (android.content.res.AssetFileDescriptor afd = c.getAssets().openFd(ASSET)) {
-            assetLen = afd.getLength();
-        } catch (Exception e) {
-            assetLen = -1;
-        }
-        if (!f.exists() || (assetLen > 0 && f.length() != assetLen)) {
-            File tmp = new File(c.getFilesDir(), ASSET + ".tmp");
-            try (InputStream in = c.getAssets().open(ASSET); FileOutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[1 << 16];
-                int r;
-                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
-            }
-            if (!tmp.renameTo(f)) throw new IllegalStateException("model tidak bisa disalin");
-        }
+        if (!ModelStore.ready(c, ModelStore.MIDAS)) throw new IllegalStateException("model belum diunduh");
+        File f = ModelStore.file(c, ModelStore.MIDAS);
         long t0 = System.currentTimeMillis();
         Net n = Dnn.readNetFromONNX(f.getAbsolutePath());
         n.setPreferableBackend(Dnn.DNN_BACKEND_OPENCV);

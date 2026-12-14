@@ -1,7 +1,7 @@
 # Komponen pihak ketiga
 
-Model AI berikut tidak disimpan di repo ini (terlalu besar); diunduh otomatis saat rakit APK
-(`.github/workflows/build.yml`) lalu dibundel ke dalam APK:
+Model AI berikut tidak ada di repo maupun di dalam APK (terlalu besar). Aplikasi mengunduhnya sekali
+saat fitur Bokeh pertama kali dinyalakan, lalu mengecek SHA-256-nya (`ModelStore.java`):
 
 - **Depth Anything 3 (Base), versi ONNX** — `Heliosoph/da3-base-onnx` di Hugging Face,
   lisensi Apache-2.0. Dipakai untuk efek bokeh foto kualitas tinggi.

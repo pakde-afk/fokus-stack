@@ -2333,19 +2333,85 @@ public class MainActivity extends Activity implements SensorEventListener {
                     else if (w == BOKEH_L.length) Prefs.set(this, "depthView", dv ? 0 : 1);
                     else Prefs.set(this, "bokehHQ", Prefs.get(this, "bokehHQ", 1) == 1 ? 0 : 1);
                     depthFailed = false;
-                    applyBokeh();
-                    refreshLookPills();
-                    if (w > 0 && w < BOKEH_L.length) toast("Ketuk subjek di layar untuk memilih yang tajam.");
+                    ensureModels(() -> {
+                        depthFailed = false;
+                        applyBokeh();
+                        refreshLookPills();
+                        if (w > 0 && w < BOKEH_L.length && Prefs.get(this, "bokeh", 0) > 0)
+                            toast("Ketuk subjek di layar untuk memilih yang tajam.");
+                    });
                 })
                 .setNegativeButton("Tutup", null)
                 .show();
     }
 
+    /** Unduh model AI yang dibutuhkan Bokeh (sekali saja), lalu jalankan {@code then}. */
+    private void ensureModels(Runnable then) {
+        final List<ModelStore.Model> need = new ArrayList<>();
+        if (Prefs.get(this, "bokeh", 0) > 0) {
+            if (!ModelStore.ready(this, ModelStore.MIDAS)) need.add(ModelStore.MIDAS);
+            if (Prefs.get(this, "bokehHQ", 1) == 1 && !ModelStore.ready(this, ModelStore.DA3)) need.add(ModelStore.DA3);
+        }
+        if (need.isEmpty()) { then.run(); return; }
+        int mb = 0;
+        StringBuilder names = new StringBuilder();
+        for (ModelStore.Model m : need) { mb += m.mb(); names.append("\n• ").append(m.label).append(" — ").append(m.mb()).append(" MB"); }
+        new I18n.Dialog(this)
+                .setTitle("Unduh model AI?")
+                .setMessage(I18n.t(this, "Bokeh AI butuh model kedalaman yang diunduh sekali saja:") + names
+                        + "\n\n" + I18n.t(this, "Total") + " " + mb + " MB. " + I18n.t(this, "Sebaiknya pakai Wi-Fi."))
+                .setCancelable(false)
+                .setPositiveButton("Unduh", (d, w) -> downloadModels(need, then))
+                .setNegativeButton("Nanti", (d, w) -> {
+                    // tanpa model cepat bokeh tidak bisa jalan; tanpa model HQ foto memakai model cepat
+                    if (!ModelStore.ready(this, ModelStore.MIDAS)) Prefs.set(this, "bokeh", 0);
+                    then.run();
+                })
+                .show();
+    }
+
+    private void downloadModels(List<ModelStore.Model> need, Runnable then) {
+        final TextView msg = new TextView(this);
+        int pad = Math.round(24 * getResources().getDisplayMetrics().density);
+        msg.setPadding(pad, pad / 2, pad, 0);
+        msg.setTextSize(15);
+        final android.app.AlertDialog dlg = new I18n.Dialog(this)
+                .setTitle("Mengunduh model AI…")
+                .setView(msg)
+                .setCancelable(false)
+                .show();
+        new Thread(() -> {
+            String err = null;
+            for (int i = 0; i < need.size() && err == null; i++) {
+                final ModelStore.Model m = need.get(i);
+                final String head = (i + 1) + "/" + need.size() + "  " + I18n.t(this, m.label) + "\n";
+                try {
+                    ModelStore.download(this, m, pct -> runOnUiThread(() -> msg.setText(head + pct + "%  (" + m.mb() + " MB)")));
+                } catch (Throwable t) {
+                    android.util.Log.w("FokusStack", "unduh model gagal", t);
+                    err = t.getMessage();
+                }
+            }
+            final String e = err;
+            runOnUiThread(() -> {
+                try { dlg.dismiss(); } catch (Exception ignored) {}
+                if (e == null) toast("Model AI siap dipakai.");
+                else {
+                    toast(I18n.t(this, "Unduhan gagal: ") + e);
+                    if (!ModelStore.ready(this, ModelStore.MIDAS)) Prefs.set(this, "bokeh", 0);
+                }
+                then.run();
+            });
+        }, "unduh-model").start();
+    }
+
     private void applyBokeh() {
         if (pipe == null) return;
         int b = Prefs.get(this, "bokeh", 0);
-        boolean on = camMode != MODE_STACK && !(camMode == MODE_VIDEO && highSpeed);
-        if (on && b > 0 && camMode == MODE_PHOTO && Prefs.get(this, "bokehHQ", 1) == 1 && depthHandler != null) {
+        // pratinjau & video butuh model cepat; tanpa model, bokeh tidak dinyalakan
+        boolean on = camMode != MODE_STACK && !(camMode == MODE_VIDEO && highSpeed) && ModelStore.ready(this, ModelStore.MIDAS);
+        if (on && b > 0 && camMode == MODE_PHOTO && Prefs.get(this, "bokehHQ", 1) == 1 && depthHandler != null
+                && ModelStore.ready(this, ModelStore.DA3)) {
             // siapkan model kualitas tinggi lebih awal supaya jepretan pertama tidak lama
             depthHandler.post(() -> { try { DepthEngineHQ.get(this); } catch (Throwable ignored) {} });
         }
@@ -2433,9 +2499,10 @@ public class MainActivity extends Activity implements SensorEventListener {
             android.graphics.Bitmap mark = Watermark.render(this);
             int bk = Prefs.get(this, "bokeh", 0);
             PhotoLook.Bokeh bokeh = null;
-            if (bk > 0 && bk < BOKEH_S.length) {
+            boolean hqReady = ModelStore.ready(this, ModelStore.DA3), fastReady = ModelStore.ready(this, ModelStore.MIDAS);
+            if (bk > 0 && bk < BOKEH_S.length && (hqReady || fastReady)) {
                 boolean upright = deviceDeg == 0;     // titik ketuk hanya cocok saat HP tegak
-                boolean hq = Prefs.get(this, "bokehHQ", 1) == 1;
+                boolean hq = Prefs.get(this, "bokehHQ", 1) == 1 && hqReady || !fastReady;
                 PhotoLook.Bokeh.Depther dep;
                 if (hq) {
                     DepthEngineHQ e = null;

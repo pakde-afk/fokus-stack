@@ -39,22 +39,8 @@ public final class DepthEngineHQ {
     /** Memuat model (sekali; pertama kali menyalin Â±200 MB). Jangan dari thread UI. */
     public static synchronized DepthEngineHQ get(Context c) throws Exception {
         if (inst != null) return inst;
-        File f = new File(c.getFilesDir(), ASSET);
-        long assetLen;
-        try (android.content.res.AssetFileDescriptor afd = c.getAssets().openFd(ASSET)) {
-            assetLen = afd.getLength();
-        } catch (Exception e) {
-            assetLen = -1;
-        }
-        if (!f.exists() || (assetLen > 0 && f.length() != assetLen)) {
-            File tmp = new File(c.getFilesDir(), ASSET + ".tmp");
-            try (InputStream in = c.getAssets().open(ASSET); FileOutputStream out = new FileOutputStream(tmp)) {
-                byte[] buf = new byte[1 << 20];
-                int r;
-                while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
-            }
-            if (!tmp.renameTo(f)) throw new IllegalStateException("model HQ tidak bisa disalin");
-        }
+        if (!ModelStore.ready(c, ModelStore.DA3)) throw new IllegalStateException("model HQ belum diunduh");
+        File f = ModelStore.file(c, ModelStore.DA3);
         long t0 = System.currentTimeMillis();
         OrtEnvironment env = OrtEnvironment.getEnvironment();
         int th = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors()));
